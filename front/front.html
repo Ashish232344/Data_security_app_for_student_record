@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Record Dashboard</title>
+
+  <!-- Google font -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+  <!-- External CSS -->
+  <link rel="stylesheet" href="front.css?v=65" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-actions">
+      <input id="global-search" class="search" type="search" placeholder="Search class or student" />
+      <button id="mobileSidebarToggle" class="mobile-sidebar-toggle" type="button" aria-label="Open navigation menu" aria-controls="classSidebar" aria-expanded="false">
+        <span aria-hidden="true">☰</span>
+      </button>
+      <button id="refresh" class="btn small">Refresh</button>
+      <button id="managePortalAccounts" class="btn ghost small" type="button" hidden>Portal accounts</button>
+      <div class="profile-menu" id="profileMenu">
+        <button id="profileMenuButton" class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profileDropdown">
+          <span id="profileAvatar" class="profile-avatar" aria-hidden="true">S</span>
+          <span class="profile-trigger-copy"><strong id="profileButtonName">Profile</strong><small id="profileButtonRole">Portal</small></span>
+          <span class="profile-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div id="profileDropdown" class="profile-dropdown" role="menu" hidden>
+          <div class="profile-dropdown-identity"><strong id="userGreeting">Welcome</strong><small id="userRole">Portal</small></div>
+          <button id="adminProfileButton" class="profile-menu-item" type="button" role="menuitem"><span aria-hidden="true">◉</span> My profile</button>
+          <button id="adminSettingsButton" class="profile-menu-item" type="button" role="menuitem" hidden><span aria-hidden="true">⚙</span> School settings</button>
+          <button id="changeAdminPasswordButton" class="profile-menu-item" type="button" role="menuitem"><span aria-hidden="true">⌑</span> Change password</button>
+          <button id="signOut" class="profile-menu-item profile-menu-signout" type="button" role="menuitem"><span aria-hidden="true">↪</span> Sign out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="modal-backdrop" id="portalAccountsModal" aria-hidden="true">
+    <section class="modal portal-accounts-modal" role="dialog" aria-modal="true" aria-labelledby="portalAccountsTitle">
+      <header class="modal-head">
+        <div><h2 id="portalAccountsTitle">Portal accounts</h2><small>Issue or update sign-in access for students and teachers.</small></div>
+        <button id="closePortalAccounts" class="close" type="button" aria-label="Close">✕</button>
+      </header>
+      <div class="modal-body">
+        <form id="portalAccountForm" class="portal-account-form" autocomplete="off">
+          <label class="label">Account type
+            <select id="portalAccountType" class="input"><option value="student">Student</option><option value="teacher">Teacher</option></select>
+          </label>
+          <div id="portalStudentFields">
+            <label class="label">Student profile
+              <select id="portalStudentProfile" class="input" required><option value="">Choose an enrolled student</option></select>
+            </label>
+            <p class="portal-account-help">The student will sign in with their Student ID.</p>
+          </div>
+          <div id="portalStaffFields" hidden>
+            <label class="label">Teacher full name<input id="portalStaffName" class="input" type="text" autocomplete="off" /></label>
+            <label class="label">Teacher email<input id="portalStaffEmail" class="input" type="email" autocomplete="off" /></label>
+          </div>
+          <label class="label">Set password<input id="portalAccountPassword" class="input" type="password" minlength="6" placeholder="At least 6 characters" required autocomplete="new-password" /></label>
+          <button class="btn primary" type="submit">Save credentials</button>
+          <button id="cancelPortalAccountEdit" class="btn ghost" type="button" hidden>Clear selection</button>
+          <p id="portalAccountMessage" class="portal-account-message" role="status" aria-live="polite"></p>
+        </form>
+        <section class="portal-account-list-wrap">
+          <h3>Issued accounts</h3>
+          <ul id="portalAccountList" class="portal-account-list"></ul>
+        </section>
+      </div>
+      <footer class="modal-foot"><button id="portalAccountsDone" class="btn ghost" type="button">Done</button></footer>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="adminProfileModal" aria-hidden="true">
+    <section class="modal admin-settings-modal" role="dialog" aria-modal="true" aria-labelledby="adminProfileTitle">
+      <header class="modal-head"><div><h2 id="adminProfileTitle">My profile</h2><small>Edit the personal details shown in your campus portal.</small></div><button id="closeAdminProfile" class="close" type="button" aria-label="Close">✕</button></header>
+      <div class="modal-body">
+        <form id="adminProfileForm" class="admin-form" autocomplete="off">
+          <div class="profile-photo-field settings-wide">
+            <span class="label">Profile picture</span>
+            <div class="profile-photo-row"><div id="adminProfilePhotoPreview" class="profile-photo-preview">S</div><div class="profile-photo-controls"><input id="adminProfilePhotoInput" class="input" type="file" accept="image/png,image/jpeg,image/webp" /><small class="settings-help">PNG, JPG, or WebP · maximum 1 MB</small><button id="removeAdminProfilePhoto" class="profile-photo-remove" type="button" hidden>Remove photo</button></div></div>
+            <input id="adminProfilePhotoData" type="hidden" />
+          </div>
+          <label class="label">Full name<input id="adminProfileName" class="input" type="text" required autocomplete="name" /></label>
+          <label class="label">Email address<input id="adminProfileEmail" class="input" type="email" required autocomplete="email" /></label>
+          <label class="label">Phone number<input id="adminProfilePhone" class="input" type="tel" maxlength="30" autocomplete="tel" placeholder="Contact number" /></label>
+          <div id="staffProfileFields" class="profile-role-fields settings-wide">
+            <label class="label">Job title<input id="adminProfileTitleField" class="input" type="text" maxlength="60" placeholder="e.g. School Administrator" /></label>
+            <label class="label">Department<input id="adminProfileDepartment" class="input" type="text" maxlength="60" placeholder="e.g. Administration" /></label>
+            <label class="label">Office / campus location<input id="adminProfileOffice" class="input" type="text" maxlength="80" placeholder="e.g. Main campus, Office 101" /></label>
+          </div>
+          <div id="studentProfileFields" class="profile-role-fields settings-wide" hidden>
+            <label class="label">Student ID<input id="myProfileStudentId" class="input" type="text" readonly /></label>
+            <label class="label">Class<input id="myProfileStudentClass" class="input" type="text" readonly /></label>
+            <label class="label">Date of birth<input id="myProfileDob" class="input" type="date" /></label>
+            <label class="label">Gender<input id="myProfileGender" class="input" type="text" maxlength="40" /></label>
+            <label class="label">Blood group<input id="myProfileBlood" class="input" type="text" maxlength="8" /></label>
+            <label class="label">Father / guardian name<input id="myProfileFather" class="input" type="text" maxlength="100" /></label>
+            <label class="label">Father / guardian phone<input id="myProfileFatherPhone" class="input" type="tel" maxlength="30" /></label>
+            <label class="label">Mother name<input id="myProfileMother" class="input" type="text" maxlength="100" /></label>
+            <label class="label">Mother phone<input id="myProfileMotherPhone" class="input" type="tel" maxlength="30" /></label>
+            <label class="label">City<input id="myProfileCity" class="input" type="text" maxlength="80" /></label>
+            <label class="label">State<input id="myProfileState" class="input" type="text" maxlength="80" /></label>
+            <label class="label">Postal code<input id="myProfilePostal" class="input" type="text" maxlength="20" /></label>
+            <label class="label">Country<input id="myProfileCountry" class="input" type="text" maxlength="80" /></label>
+            <label class="label settings-wide">Additional notes<textarea id="myProfileNotes" class="input" rows="3" maxlength="500"></textarea></label>
+          </div>
+          <p id="adminProfileMessage" class="settings-message" role="status" aria-live="polite"></p>
+          <div class="settings-form-actions"><button class="btn primary" type="submit">Save profile</button><button class="btn ghost" id="cancelAdminProfile" type="button">Cancel</button></div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="adminPasswordModal" aria-hidden="true">
+    <section class="modal admin-settings-modal" role="dialog" aria-modal="true" aria-labelledby="adminPasswordTitle">
+      <header class="modal-head"><div><h2 id="adminPasswordTitle">Change password</h2><small>Confirm your current password before choosing a new one.</small></div><button id="closeAdminPassword" class="close" type="button" aria-label="Close">✕</button></header>
+      <div class="modal-body">
+        <form id="adminPasswordForm" class="admin-form" autocomplete="off">
+          <label class="label settings-wide">Current password<input id="adminPasswordCurrent" class="input" type="password" required autocomplete="current-password" /></label>
+          <label class="label">New password<input id="adminPasswordNew" class="input" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label>
+          <label class="label">Confirm new password<input id="adminPasswordConfirm" class="input" type="password" minlength="8" required autocomplete="new-password" placeholder="Enter it again" /></label>
+          <p id="adminPasswordMessage" class="settings-message" role="status" aria-live="polite"></p>
+          <div class="settings-form-actions"><button class="btn primary" type="submit">Update password</button><button class="btn ghost" id="cancelAdminPassword" type="button">Cancel</button></div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="adminSettingsModal" aria-hidden="true">
+    <section class="modal admin-settings-modal" role="dialog" aria-modal="true" aria-labelledby="adminSettingsTitle">
+      <header class="modal-head"><div><h2 id="adminSettingsTitle">School branding</h2><small>Manage school information shown to teachers and students.</small></div><button id="closeAdminSettings" class="close" type="button" aria-label="Close">✕</button></header>
+      <div class="modal-body">
+        <form id="campusSettingsForm" class="admin-form" autocomplete="off">
+          <label class="label">School name<input id="campusNameInput" class="input" type="text" maxlength="80" required placeholder="e.g. Green Valley Public School" /></label>
+          <label class="label">Establishment year<input id="establishmentYearInput" class="input" type="number" min="1800" max="2100" step="1" inputmode="numeric" placeholder="e.g. 1998" /></label>
+          <label class="label">Campus contact email<input id="campusEmailInput" class="input" type="email" maxlength="120" placeholder="office@example.edu" /></label>
+          <label class="label">Campus phone<input id="campusPhoneInput" class="input" type="tel" maxlength="30" placeholder="Office contact number" /></label>
+          <label class="label">Website<input id="campusWebsiteInput" class="input" type="url" maxlength="180" placeholder="https://www.example.edu" /></label>
+          <label class="label">Principal / head of campus<input id="campusPrincipalInput" class="input" type="text" maxlength="100" placeholder="Name" /></label>
+          <label class="label">Campus hours<input id="campusHoursInput" class="input" type="text" maxlength="100" placeholder="e.g. Mon–Fri, 8:00 AM–4:00 PM" /></label>
+          <label class="label settings-wide">Campus tagline<input id="campusTaglineInput" class="input" type="text" maxlength="160" placeholder="A short welcome or campus statement" /></label>
+          <label class="label settings-wide">Campus address<textarea id="campusAddressInput" class="input" rows="2" maxlength="300" placeholder="Full campus address"></textarea></label>
+          <label class="label">Student support email<input id="campusSupportEmailInput" class="input" type="email" maxlength="120" placeholder="support@example.edu" /></label>
+          <label class="label">Student support phone<input id="campusSupportPhoneInput" class="input" type="tel" maxlength="30" placeholder="Support contact number" /></label>
+          <label class="label settings-wide">Portal welcome message<textarea id="campusWelcomeInput" class="input" rows="3" maxlength="500" placeholder="Message displayed to students and teachers on their dashboard"></textarea></label>
+          <small class="settings-help settings-wide">Saved campus details appear on student and teacher dashboards in the Campus Profile card.</small>
+          <label class="label settings-wide">School logo<input id="campusLogoInput" class="input" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" /><small class="settings-help">Use a PNG, JPG, JPEG, or WebP image up to 1 MB.</small></label>
+          <div class="campus-logo-preview" id="campusLogoPreview" hidden></div>
+          <p id="campusSettingsMessage" class="settings-message" role="status" aria-live="polite"></p>
+          <div class="settings-form-actions"><button class="btn primary" type="submit">Save settings</button><button class="btn ghost" id="cancelAdminSettings" type="button">Cancel</button></div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <button id="mobileSidebarBackdrop" class="mobile-sidebar-backdrop" type="button" aria-label="Close navigation menu" hidden></button>
+  <main class="app-layout">
+    <aside id="classSidebar" class="class-sidebar" aria-label="Class navigation">
+      <div class="brand sidebar-brand">
+        <div class="logo" id="campusLogoMark">S</div>
+        <div>
+          <h1 id="campusBrandName">Students Record</h1>
+          <p class="subtitle"><b id="campusEstablishmentInfo">Nursery → Class 12</b></p>
+        </div>
+      </div>
+      <button id="overviewNav" class="sidebar-overview active" type="button"><span class="sidebar-nav-icon">⌂</span><span>Dashboard</span></button>
+      <button class="sidebar-module-link all-classes-link" type="button" data-sidebar-module="all-classes"><span>▦</span>All Classes <small id="sidebarClassCount">15</small></button>
+      <div class="sidebar-heading sidebar-module-heading">MODULES</div>
+      <nav class="sidebar-module-nav" aria-label="Admin modules">
+        <button class="sidebar-module-link" type="button" data-sidebar-module="attendance"><span>▣</span>Attendance</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="subjects"><span>▤</span>Subjects</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="assignments"><span>✎</span>Assignments</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="reports"><span>▥</span>Reports</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="settings"><span>⚙</span>Settings</button>
+      </nav>
+      <div class="sidebar-campus-art" aria-hidden="true">
+        <svg viewBox="0 0 220 86" role="presentation">
+          <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 72h184M34 72V43h36v29M70 72V34h80v38M150 72V43h36v29M79 34l31-19 31 19M104 15V7h12v8M88 44h10v10H88zM122 44h10v10h-10zM88 60h10v12H88zM122 60h10v12h-10zM104 42h12v30h-12z"/>
+            <path d="M8 72h24M188 72h24M23 48c-9-4-10-13-4-18 7-5 15 1 14 9 8-2 12 5 8 9M193 49c-8-5-7-14 0-18 8-4 14 3 12 10 7 0 10 7 5 11"/>
+            <path d="M110 7V1M106 4h8"/>
+          </g>
+        </svg>
+      </div>
+     </aside>
+
+    <section class="container dashboard-content">
+      <section id="allClassesView" class="all-classes-view" hidden aria-label="All classes">
+        <div class="all-classes-page-heading">
+          <div>
+            <span class="admin-eyebrow">CLASS DIRECTORY</span>
+            <h2>All Classes</h2>
+            <p>Choose a class to view its students, attendance and academic records.</p>
+          </div>
+          <span class="all-classes-total"><strong id="allClassesPageCount">15</strong><small>classes</small></span>
+        </div>
+        <section class="cards-grid all-classes-grid" id="classesGrid" aria-label="All class cards"></section>
+      </section>
+      <section id="dashboardHome" class="dashboard-home">
+        <section class="welcome-panel dashboard-welcome" aria-label="Welcome">
+          <div>
+            <span id="welcomeKicker" class="welcome-kicker">ADMIN PORTAL</span>
+            <h2 id="welcomeTitle">Welcome to the Admin Portal</h2>
+            <p id="welcomeMessage">Manage students, attendance, classes, and academic records all in one place.</p>
+          </div>
+          <span class="welcome-mark dashboard-welcome-mark" aria-hidden="true">▦</span>
+        </section>
+        <section class="dashboard-progress">
+          <div class="progress-summary">
+            <article class="progress-stat">
+              <span class="progress-stat-icon students" aria-hidden="true">01</span>
+              <div><span>Total students</span><strong id="progressTotalStudents">0</strong><small id="progressStudentsNote">Enrolled students</small></div>
+            </article>
+            <article class="progress-stat">
+              <span class="progress-stat-icon classes" aria-hidden="true">02</span>
+              <div><span>Total classes</span><strong id="progressTotalClasses">0</strong><small id="progressClassesNote">Classes with enrollments</small></div>
+            </article>
+            <article class="progress-stat">
+              <span class="progress-stat-icon attendance" aria-hidden="true">03</span>
+              <div><span>Attendance rate</span><strong id="progressAttendanceRate">—</strong><small id="progressAttendanceNote">No attendance recorded</small></div>
+            </article>
+            <article class="progress-stat">
+              <span class="progress-stat-icon academics" aria-hidden="true">04</span>
+              <div><span>Academic performance</span><strong id="progressAcademicAverage">—</strong><small id="progressAcademicNote">No marks recorded</small></div>
+            </article>
+          </div>
+
+          <div class="progress-reports">
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Student Enrollment</h2><span>REPORT 01</span></div>
+              <div id="studentEnrollmentReport" class="progress-report-placeholder"></div>
+            </article>
+
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Attendance Progress</h2><span>REPORT 02</span></div>
+              <div id="attendanceProgressReport" class="progress-report-placeholder"></div>
+            </article>
+
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Academic Performance</h2><span>REPORT 03</span></div>
+              <div id="academicPerformanceReport" class="progress-report-placeholder"></div>
+            </article>
+
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Class-wise Progress</h2><span>REPORT 04</span></div>
+              <div id="classProgressReport" class="progress-report-placeholder"></div>
+            </article>
+
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Pending Assignments</h2><span>REPORT 05</span></div>
+              <div id="pendingAssignmentsReport" class="progress-report-placeholder"></div>
+            </article>
+
+            <article class="progress-card">
+              <div class="progress-card-heading"><h2>Fee Collection</h2><span>REPORT 06</span></div>
+              <div id="feeCollectionReport" class="progress-report-placeholder"></div>
+            </article>
+          </div>
+        </section>
+      </section>
+      <section id="classDashboard" class="class-dashboard" hidden></section>
+    </section>
+  </main>
+
+  <!-- Class Modal (shows list + Add Student) -->
+  <div class="modal-backdrop" id="classModal" aria-hidden="true">
+    <div class="modal">
+      <header class="modal-head">
+        <h2 id="classModalTitle">Class</h2>
+        <button id="closeClassModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <div class="modal-controls">
+          <button id="openAddForm" class="btn">Add Student</button>
+          <button id="attendanceBtn" class="btn">Take Attendance</button>
+          <button id="viewAttendanceBtn" class="btn ghost">Attendance Records</button>
+          <button id="viewLeftStudentsBtn" class="btn ghost">Leaved Students</button>
+          <button id="subjectsBtn" class="btn" style="background: linear-gradient(90deg, #7b61ff, #ff7ab6);">Subjects & Marks</button>
+          <input id="classSearch" class="search small" placeholder="Search students in class" />
+        </div>
+
+        <!-- Total count display -->
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px;">
+          <p class="modal-sub" style="margin:0;">Students in <strong id="classLabel"></strong></p>
+          <span id="classTotalCount" class="total-student-badge">Total Students: 0</span>
+        </div>
+
+        <ul id="studentList" class="student-list"></ul>
+      </div>
+
+      <footer class="modal-foot">
+        <button id="classModalClose" class="btn ghost">Close</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Leaved Students Modal -->
+  <div class="modal-backdrop" id="leftStudentsModal" aria-hidden="true">
+    <div class="modal">
+      <header class="modal-head">
+        <h2 id="leftStudentsModalTitle">Leaved Students</h2>
+        <button id="closeLeftStudentsModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <ul id="leftStudentList" class="student-list"></ul>
+      </div>
+
+      <footer class="modal-foot">
+        <button id="leftStudentsClose" class="btn ghost">Close</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Add Student Form Modal -->
+  <div class="modal-backdrop student-form-modal" id="studentFormModal" aria-hidden="true">
+    <div class="modal form-modal">
+      <header class="modal-head" id="formHead">
+        <h2 id="formTitle">Add Student</h2>
+        <button id="closeFormModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <!-- Profile Photo Upload -->
+          <label class="label">Profile Photo
+            <input id="field_photo" class="input" type="file" accept="image/*" />
+          </label>
+          <!-- Hidden field to hold base64 image data -->
+          <input type="hidden" id="studentPhotoData" />
+          
+          <!-- Image preview container -->
+          <div id="photoPreviewContainer" style="margin-bottom: 12px; display: none;">
+            <img id="photoPreview" src="" alt="Preview" style="width: 60px; height: 60px; border-radius: 10px; object-fit: cover; border: 1px solid #ddd;" />
+            <button type="button" id="removePhotoBtn" class="btn ghost small" style="margin-left: 8px;">Remove Photo</button>
+          </div>
+          
+        <form id="studentForm" class="student-form" autocomplete="off">
+          <input type="hidden" id="originalStudentId" />
+
+          <label class="label">Student ID
+            <input id="studentId" class="input" type="text" placeholder="Auto-generated if left empty" />
+          </label>
+
+          <label class="label">Full name
+            <input id="field_name" class="input" type="text" required />
+          </label>
+
+          <label class="label">Student email (required for database record)
+            <input id="field_email" class="input" type="email" required placeholder="student@example.edu" />
+          </label>
+
+          <label class="label">Gender
+            <select id="field_gender" class="input">
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+              <option value="Prefer not to say">Prefer not to say</option>
+            </select>
+          </label>
+
+          <label class="label">Date of birth
+            <div class="date-input-wrap">
+              <input id="field_dob_display" class="input dob-display date-picker-display" type="text" placeholder="DD/MM/YYYY" autocomplete="off" readonly aria-haspopup="dialog" aria-expanded="false" />
+              <input id="field_dob" class="date-value" type="hidden" />
+              <div id="dobCalendar" class="dob-calendar" role="dialog" aria-label="Choose date" hidden></div>
+            </div>
+          </label>
+
+          <label class="label">Blood group
+            <input id="field_blood" class="input" type="text" placeholder="e.g. O+" />
+          </label>
+
+          <label class="label">Father's name
+            <input id="field_father" class="input" type="text" />
+          </label>
+
+          <label class="label">Mother's name
+            <input id="field_mother" class="input" type="text" />
+          </label>
+
+          <label class="label">Father's phone
+            <input id="field_father_phone" class="input" type="tel" />
+          </label>
+
+          <label class="label">Mother's phone
+            <input id="field_mother_phone" class="input" type="tel" />
+          </label>
+
+          <label class="label">City
+            <input id="field_city" class="input" type="text" />
+          </label>
+
+          <label class="label">State
+            <input id="field_state" class="input" type="text" />
+          </label>
+
+          <label class="label">Postal code
+            <input id="field_postal" class="input" type="text" />
+          </label>
+
+          <label class="label">Country
+            <select id="field_country" class="input" autocomplete="country-name"><option value="">Choose a country</option></select>
+          </label>
+
+          <label class="label">Notes (optional)
+            <textarea id="field_notes" class="input" rows="2"></textarea>
+          </label>
+
+          <label class="label">Class
+            <input id="field_class" class="input" type="text" readonly />
+          </label>
+
+          <div class="row">
+            <button id="saveStudent" type="button" class="btn primary">Save student</button>
+            <button id="cancelForm" type="button" class="btn ghost">Cancel</button>
+          </div>
+
+          <div id="formMsg" class="msg"></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Student Detail Modal -->
+  <div class="modal-backdrop" id="detailModal" aria-hidden="true">
+    <div class="modal">
+      <header class="modal-head">
+        <h2 id="detailTitle">Student details</h2>
+        <button id="closeDetailModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body" id="detailBody"></div>
+
+      <footer class="modal-foot">
+        <button id="detailClose" class="btn ghost">Close</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Attendance Modal -->
+  <div class="modal-backdrop" id="attendanceModal">
+    <div class="modal">
+      <header class="modal-head">
+        <h2 id="attendanceModalTitle">Class Attendance</h2>
+        <button id="closeAttendanceModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <input type="hidden" id="attendanceRecordId" />
+        <div class="attendance-session-fields">
+          <label>Date<div class="date-input-wrap"><input id="attendanceDateDisplay" class="input dob-display date-picker-display" type="text" placeholder="DD/MM/YYYY" autocomplete="off" readonly aria-haspopup="dialog" aria-expanded="false" /><input type="hidden" id="attendanceDate" class="date-value" /></div></label>
+          <label>Class time<input type="time" id="attendanceTime" class="input" /></label>
+        </div>
+        <section class="attendance-roster-tools" aria-label="Attendance controls">
+          <div class="attendance-roster-summary"><div><span class="attendance-eyebrow">CLASS ROLL</span><strong id="attendanceRosterCount">0 students</strong></div><div class="attendance-live-counts"><span class="attendance-count present-count" id="attendancePresentCount">0 present</span><span class="attendance-count absent-count" id="attendanceAbsentCount">0 absent</span><span class="attendance-count unmarked-count" id="attendanceUnmarkedCount">0 unmarked</span></div></div>
+          <div class="attendance-roster-actions"><input type="search" id="attendanceStudentSearch" class="input" placeholder="Find a student by name or ID" aria-label="Search students in this class" /><button type="button" class="attendance-bulk-present" id="markAllPresent">✓ Mark all present</button><button type="button" class="attendance-bulk-clear" id="clearAttendanceMarks">Clear marks</button></div>
+        </section>
+        <div id="attendanceStudentList"></div>
+      </div>
+
+      <footer class="modal-foot">
+        <button id="saveAttendance" class="btn primary">Save Attendance</button>
+      </footer>
+    </div>
+  </div> 
+
+  <!-- Attendance Records Modal -->
+  <div class="modal-backdrop" id="attendanceRecordsModal">
+    <div class="modal">
+      <header class="modal-head">
+        <h2>Attendance Records</h2>
+        <button id="closeRecordsModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body" id="attendanceRecordsList"></div>
+    </div>
+  </div>
+
+  <!-- Subjects List Modal -->
+  <div class="modal-backdrop" id="subjectsModal" aria-hidden="true">
+    <div class="modal subjects-modal">
+      <header class="modal-head">
+        <h2 id="subjectsModalTitle">Class Subjects</h2>
+        <button id="closeSubjectsModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <div class="subject-add-row">
+          <input type="text" id="newSubjectName" class="input" placeholder="Enter subject name (e.g. Mathematics)" />
+          <button id="addSubjectBtn" class="btn primary" type="button">+ Add Subject</button>
+        </div>
+
+        <h3 class="subjects-list-title">Subjects list</h3>
+        <div id="subjectsListContainer" class="subjects-grid"></div>
+      </div>
+
+      <footer class="modal-foot">
+        <button id="subjectsModalClose" class="btn ghost">Close</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Marks Entry Modal -->
+  <div class="modal-backdrop" id="marksModal" aria-hidden="true">
+    <div class="modal" style="max-width: 95vw; width: 1100px;">
+      <header class="modal-head">
+        <h2 id="marksModalTitle">Marks Sheet</h2>
+        <button id="closeMarksModal" class="close">✕</button>
+      </header>
+
+      <div class="modal-body">
+        <div class="gradebook-intro"><span class="attendance-eyebrow">CLASS GRADEBOOK</span><p>Enter scores student by student. Totals and percentages update as you type.</p></div>
+        <div class="gradebook-toolbar">
+          <button id="backToSubjectsBtn" class="btn ghost small">← Back to Subjects</button>
+          <div class="gradebook-exam-actions">
+            <button id="addUnitTestColBtn" class="btn small" style="background:#4facff; color:white;">+ Add Unit Test</button>
+            <button id="addTerminalColBtn" class="btn small" style="background:#7b61ff; color:white;">+ Add Terminal</button>
+          </div>
+        </div>
+
+        <!-- Exam Max Marks Configuration Bar -->
+        <div class="max-marks-bar" id="maxMarksBar">
+          <div class="max-item">
+            <label>Unit Test Max</label>
+            <input type="number" id="maxUnitTest" class="input small-input" value="20" min="1" />
+          </div>
+          <div class="max-item">
+            <label>Terminal Exam Max</label>
+            <input type="number" id="maxTerminal" class="input small-input" value="80" min="1" />
+          </div>
+          <div class="max-item">
+            <label>Final Exam Max</label>
+            <input type="number" id="maxFinal" class="input small-input" value="100" min="1" />
+          </div>
+        </div>
+
+        <div class="gradebook-summary" aria-live="polite">
+          <article><span>Class size</span><strong id="marksStudentCount">0</strong></article>
+          <article><span>Scores entered</span><strong id="marksEnteredCount">0</strong></article>
+          <article><span>Class average</span><strong id="marksAverage">—</strong></article>
+          <label class="gradebook-search"><span>Find student</span><input type="search" id="marksStudentSearch" class="input" placeholder="Name or student ID" /></label>
+        </div>
+
+        <!-- Dynamic Marks Table -->
+        <div class="gradebook-table-wrap">
+          <table class="marks-table" id="marksTable">
+            <thead id="marksTableHead"></thead>
+            <tbody id="marksTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button id="saveMarksBtn" class="btn primary">Save All Marks</button>
+        <button id="marksModalClose" class="btn ghost">Close</button>
+      </footer>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <small>Student Records · Classes, profiles, attendance, subjects and marks</small>
+  </footer>
+
+  <div id="messageWindow" class="message-window-backdrop" role="presentation" hidden>
+    <section class="message-window" role="alertdialog" aria-modal="true" aria-labelledby="messageWindowTitle" aria-describedby="messageWindowText">
+      <div class="message-window-icon" aria-hidden="true">✓</div>
+      <div class="message-window-copy"><span class="message-window-eyebrow">CAMPUS LEDGER</span><h2 id="messageWindowTitle">Message</h2><p id="messageWindowText"></p></div>
+      <button id="messageWindowClose" class="message-window-close" type="button">Got it</button>
+    </section>
+  </div>
+
+  <script src="front.js?v=66"></script>
+</body>
+</html>

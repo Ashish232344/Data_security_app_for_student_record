@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "functions": {
+    "server.js": {
+      "includeFiles": "{login,front}/**"
+    }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/login/login.html",
+      "permanent": false
+    },
+    {
+      "source": "/login",
+      "destination": "/login/login.html",
+      "permanent": false
+    },
+    {
+      "source": "/front",
+      "destination": "/front/front.html",
+      "permanent": false
+    },
+    {
+      "source": "/admin",
+      "destination": "/login/login.html?portal=admin",
+      "permanent": false
+    },
+    {
+      "source": "/student",
+      "destination": "/login/login.html?portal=student",
+      "permanent": false
+    },
+    {
+      "source": "/staff",
+      "destination": "/login/login.html?portal=teacher",
+      "permanent": false
+    },
+    {
+      "source": "/teacher",
+      "destination": "/login/login.html?portal=teacher",
+      "permanent": false
+    }
+  ]
+}

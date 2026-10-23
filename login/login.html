@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Record | Portal Login</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="login.css?v=11" />
+</head>
+<body>
+  <main class="entry-screen">
+    <section id="authScreen" class="auth-screen" aria-label="Portal sign in">
+      <div class="wrap">
+        <div class="visual" aria-hidden="true">
+          <div class="visual-inner">
+            <div class="gradient-orb"></div>
+            <div class="logo">S</div>
+            <h1>Student Record</h1>
+            <p class="tag">Login for your student Record</p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-inner">
+            <div class="portal-choices" aria-label="Portal options">
+              <button class="portal-choice" type="button" data-choose-role="admin"><span>◉</span>Admin</button>
+              <button class="portal-choice active" type="button" data-choose-role="student"><span>◉</span>Student</button>
+              <button class="portal-choice" type="button" data-choose-role="teacher"><span>◉</span>Teacher</button>
+            </div>
+
+            <form id="form-login" class="form active" autocomplete="on" novalidate>
+              <label class="label"><span id="login-identifier-label">Student ID</span>
+                <input id="login-email" class="input" type="text" placeholder="Enter your student ID" autocomplete="username" required />
+              </label>
+
+              <label class="label">Password
+                <div class="input-with-action">
+                  <input id="login-password" class="input" type="password" placeholder="Enter password" autocomplete="current-password" required />
+                  <button type="button" id="toggle-login-pw" class="pw-toggle" aria-label="show password">◉</button>
+                </div>
+              </label>
+
+              <div class="row">
+                <button type="submit" id="btn-login" class="btn primary">Login</button>
+              </div>
+
+              <div class="links">
+                <a href="#" id="forgot-password">Forgot password?</a>
+                <a href="#" id="admin-account-link" hidden>Create an admin account</a>
+              </div>
+              <div id="login-msg" class="msg" role="status" aria-live="polite"></div>
+            </form>
+
+            <form id="form-register" class="form" autocomplete="on" novalidate>
+              <p id="register-role-label" class="register-role-label">Create a student portal account</p>
+              <input id="reg-role" type="hidden" value="student" />
+
+              <label class="label">Administrator full name
+                <input id="reg-name" class="input" type="text" placeholder="Your full name" autocomplete="name" required />
+              </label>
+
+              <label class="label">School name
+                <input id="reg-school-name" class="input" type="text" placeholder="Your school or college name" autocomplete="organization" maxlength="120" required />
+              </label>
+
+              <label class="label">Email
+                <input id="reg-email" class="input" type="email" placeholder="you@gmail.com" autocomplete="email" required />
+              </label>
+
+              <label class="label">Create password
+                <div class="input-with-action">
+                  <input id="reg-password" class="input" type="password" placeholder="At least 12 characters" autocomplete="new-password" required />
+                  <button type="button" id="toggle-reg-pw" class="pw-toggle" aria-label="show password">◉</button>
+                </div>
+              </label>
+
+              <button type="button" id="btn-register" class="btn primary">Register</button>
+              <div id="reg-msg" class="msg" role="status" aria-live="polite"></div>
+              <div class="links"><a href="#" id="back-to-admin-login">Back to admin login</a></div>
+            </form>
+
+            <p id="auth-note" class="note">This website will keep all the student data safe and secure.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="login.js?v=13"></script>
+</body>
+</html>

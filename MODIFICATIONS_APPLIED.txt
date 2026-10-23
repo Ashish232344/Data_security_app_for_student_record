@@ -1,0 +1,18 @@
+Student Record System - UI fixes
+
+Changes included:
+- Replaced the global right-side drawer styling for existing modal dialogs with centered, responsive dialogs.
+- Made the Marks Sheet dialog wider and its table horizontally scrollable on smaller screens.
+- Strengthened Dashboard navigation to hide other views, reset class-module panels, clear active modal overlays, and restore the progress dashboard.
+- Added a shared Back to Dashboard button to full-page sidebar module pages.
+- Connected dashboard progress summary/report panels to the records currently available in app storage, including student enrollment, attendance, marks, assignments, and fee records.
+- Preserved existing module forms and their event handlers.
+
+To run locally:
+1. Open this project folder in a terminal.
+2. Run: npm install
+3. Ensure MongoDB is running and the .env connection settings are correct.
+4. Run: npm start
+5. Open http://127.0.0.1:8000/front/front.html
+
+Note: existing class modules still use their current storage/API paths. This update does not migrate all attendance, subject, marks, assignment, or fee records from browser storage into MongoDB.
