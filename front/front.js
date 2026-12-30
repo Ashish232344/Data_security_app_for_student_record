@@ -23,11 +23,49 @@ document.addEventListener('copy', event => {
   if (!editable) event.preventDefault();
 });
 
+document.addEventListener('click', async event => {
+  const legacyPhoto = event.target.closest('[data-legacy-assignment-photo]');
+  if (legacyPhoto) {
+    const preview = window.open('about:blank', '_blank');
+    if (!preview) { showAppToast('Allow pop-ups to view the submitted photo.'); return; }
+    preview.opener = null;
+    try {
+      const token = sessionStorage.getItem('authToken');
+      const response = await fetch(`/api/campus-data/assignments/${encodeURIComponent(legacyPhoto.dataset.legacyAssignmentPhoto)}/submissions/${encodeURIComponent(legacyPhoto.dataset.studentId)}/attachment`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'Could not open the submitted photo.');
+      }
+      const url = URL.createObjectURL(await response.blob());
+      preview.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      preview.close();
+      showAppToast(error.message || 'Could not open the submitted photo.');
+    }
+    return;
+  }
+  const attendanceEdit = event.target.closest('[data-edit-attendance]');
+  if (attendanceEdit) window.editAttendance?.(attendanceEdit.dataset.editAttendance);
+  const removeMarksColumn = event.target.closest('[data-remove-marks-column]');
+  if (removeMarksColumn) window.removeLastTest?.(removeMarksColumn.dataset.removeMarksColumn);
+});
+
 // DOM Elements
 const classesGrid = document.getElementById('classesGrid');
 const classNav = document.getElementById('classNav');
 const dashboardHome = document.getElementById('dashboardHome');
 const allClassesView = document.getElementById('allClassesView');
+const sectionManagementView = document.getElementById('sectionManagementView');
+let activeSectionContext = null;
+let activeSectionWorkspace = null;
+let sectionWorkspaceController = null;
+let activeAttendanceDate = '';
+let sectionAttendanceWriteQueue = Promise.resolve();
+let sectionAttendanceState = new Map();
+let sectionAttendanceStateScope = '';
+let sectionAttendancePendingIds = new Set();
+const sectionAttendanceDrafts = new Map();
 const classDashboard = document.getElementById('classDashboard');
 const overviewNav = document.getElementById('overviewNav');
 const signOutBtn = document.getElementById('signOut');
@@ -84,6 +122,7 @@ const globalSearch = document.getElementById('global-search');
 const attendanceBtn = document.getElementById("attendanceBtn");
 const viewAttendanceBtn = document.getElementById("viewAttendanceBtn");
 const attendanceModal = document.getElementById("attendanceModal");
+const attendanceSectionSelect = document.getElementById("attendanceSectionSelect");
 const closeAttendanceModal = document.getElementById("closeAttendanceModal");
 const attendanceStudentList = document.getElementById("attendanceStudentList");
 const saveAttendanceBtn = document.getElementById("saveAttendance");
@@ -153,6 +192,7 @@ const subjectsModal = document.getElementById("subjectsModal");
 const closeSubjectsModal = document.getElementById("closeSubjectsModal");
 const subjectsModalClose = document.getElementById("subjectsModalClose");
 const subjectsModalTitle = document.getElementById("subjectsModalTitle");
+const subjectsSectionSelect = document.getElementById("subjectsSectionSelect");
 const newSubjectName = document.getElementById("newSubjectName");
 const addSubjectBtn = document.getElementById("addSubjectBtn");
 const subjectsListContainer = document.getElementById("subjectsListContainer");
@@ -170,6 +210,7 @@ const saveMarksBtn = document.getElementById("saveMarksBtn");
 const addUnitTestColBtn = document.getElementById("addUnitTestColBtn");
 const addTerminalColBtn = document.getElementById("addTerminalColBtn");
 const marksTableHead = document.getElementById("marksTableHead");
+const marksClassTotal = document.getElementById("marksClassTotal");
 
 let currentActiveSubject = "";
 let currentExamConfig = {
@@ -255,6 +296,7 @@ function mongoStudentToRosterRecord(student) {
     email: student.email,
     phone: student.phone || '',
     class: classId,
+    section: student.section || '',
     photo: student.photo || '',
     gender: student.gender || '',
     date_of_birth: student.date_of_birth || '',
@@ -280,6 +322,7 @@ function rosterRecordToMongoStudent(student, status = 'active') {
     email: String(student.email || '').trim().toLowerCase(),
     phone: student.phone || '',
     course: studentCourseLabel(student.class),
+    section: student.section || '',
     photo: student.photo || '',
     gender: student.gender || '',
     date_of_birth: student.date_of_birth || '',
@@ -364,7 +407,7 @@ async function syncStudentsFromMongoDB() {
       : student;
   });
   const recordsNotMigrated = latestLocalStudents.filter(student =>
-    !remoteIds.has(String(student.id))
+    !student._mongoId && !remoteIds.has(String(student.id))
   );
   saveAllStudents([...recordsNotMigrated, ...latestRemoteActive]);
   saveLeftStudents(refreshedLeftStudents);
@@ -886,7 +929,8 @@ async function renderPortalAccounts() {
       const roleLabel = account.role === 'student' ? 'Student' : 'Teacher';
       const caption = account.role === 'student' ? `Student ID: ${escapeClassText(account.studentId || '—')}` : escapeClassText(account.email || '');
       const changed = account.passwordChangedAt ? new Date(account.passwordChangedAt).toLocaleDateString() : 'Date unavailable';
-      return `<li class="portal-account-item"><div><strong>${escapeClassText(account.name || 'Campus user')} · ${roleLabel}</strong><small>${caption}</small><small>Password last changed: ${escapeClassText(changed)}</small></div><div class="portal-account-actions"><button type="button" class="portal-account-edit" data-edit-portal-account="${escapeClassText(key || '')}" data-account-role="${account.role}">Edit / reset password</button><button type="button" data-revoke-portal-account="${escapeClassText(key || '')}" data-account-role="${account.role}">Remove access</button></div></li>`;
+      const accountStatus = account.accountStatus || 'active';
+      return `<li class="portal-account-item"><div><strong>${escapeClassText(account.name || 'Campus user')} · ${roleLabel}</strong><small>${caption}</small><small>Password last changed: ${escapeClassText(changed)} · Account ${escapeClassText(accountStatus)}</small></div><div class="portal-account-actions"><button type="button" class="portal-account-edit" data-edit-portal-account="${escapeClassText(key || '')}" data-account-role="${account.role}">Edit password</button>${account.role === 'student' ? `<button type="button" data-toggle-student-account="${escapeClassText(key || '')}" data-next-status="${accountStatus === 'inactive' ? 'active' : 'inactive'}">${accountStatus === 'inactive' ? 'Activate' : 'Deactivate'}</button>` : `<button type="button" data-toggle-teacher-account="${escapeClassText(account._id)}" data-next-status="${accountStatus === 'inactive' ? 'active' : 'inactive'}">${accountStatus === 'inactive' ? 'Activate' : 'Deactivate'}</button>`}</div></li>`;
     }).join('');
   } catch (error) {
     portalAccountMessage.textContent = error.message || 'Could not load portal accounts.';
@@ -919,6 +963,8 @@ function openPortalAccounts() {
   portalAccountMessage.textContent = '';
   portalAccountForm.reset();
   portalAccountOriginalEmail = '';
+  document.getElementById('portalAccountPasswordLabel').textContent = 'Set password';
+  document.getElementById('portalAccountSubmit').textContent = 'Save credentials';
   document.getElementById('cancelPortalAccountEdit').hidden = true;
   portalAccountType.value = 'student';
   populatePortalStudentProfiles();
@@ -944,6 +990,8 @@ function initPortalAccountTools() {
   document.getElementById('cancelPortalAccountEdit').addEventListener('click', () => {
     portalAccountForm.reset();
     portalAccountOriginalEmail = '';
+    document.getElementById('portalAccountPasswordLabel').textContent = 'Set password';
+    document.getElementById('portalAccountSubmit').textContent = 'Save credentials';
     portalAccountType.value = 'student';
     populatePortalStudentProfiles();
     setPortalAccountType();
@@ -958,7 +1006,7 @@ function initPortalAccountTools() {
     if (getPortalUser()?.role !== 'admin') return;
     const role = portalAccountType.value;
     const password = document.getElementById('portalAccountPassword').value;
-    if (password.length < 6) { portalAccountMessage.textContent = 'Set a password with at least 6 characters.'; return; }
+    if (password.length < 12) { portalAccountMessage.textContent = 'Set a password with at least 12 characters.'; return; }
 
     if (role === 'student') {
       const profile = loadAllStudents().find(item => String(item.id) === String(portalStudentProfile.value));
@@ -974,6 +1022,8 @@ function initPortalAccountTools() {
         savePortalAccounts(legacyAccounts);
         document.getElementById('portalAccountPassword').value = '';
         portalAccountOriginalEmail = '';
+        document.getElementById('portalAccountPasswordLabel').textContent = 'Set password';
+        document.getElementById('portalAccountSubmit').textContent = 'Save credentials';
         document.getElementById('cancelPortalAccountEdit').hidden = true;
         portalAccountMessage.textContent = data.message || `Student ID ${profile.id} credentials saved.`;
         await renderPortalAccounts();
@@ -989,6 +1039,8 @@ function initPortalAccountTools() {
       savePortalAccounts(loadPortalAccounts().filter(item => !(item.role === 'teacher' && String(item.email || '').toLowerCase() === account.email)));
       document.getElementById('portalAccountPassword').value = '';
       portalAccountOriginalEmail = '';
+      document.getElementById('portalAccountPasswordLabel').textContent = 'Set password';
+      document.getElementById('portalAccountSubmit').textContent = 'Save credentials';
       document.getElementById('cancelPortalAccountEdit').hidden = true;
       portalAccountMessage.textContent = data.message || `${account.email} credentials saved.`;
       await renderPortalAccounts();
@@ -1001,6 +1053,8 @@ function initPortalAccountTools() {
     if (editButton && getPortalUser()?.role === 'admin') {
       const role = editButton.dataset.accountRole;
       const key = editButton.dataset.editPortalAccount;
+      document.getElementById('portalAccountPasswordLabel').textContent = 'New password';
+      document.getElementById('portalAccountSubmit').textContent = 'Save new password';
       portalAccountType.value = role;
       setPortalAccountType();
       if (role === 'student') {
@@ -1018,34 +1072,40 @@ function initPortalAccountTools() {
       document.getElementById('portalAccountPassword').value = '';
       document.getElementById('portalAccountPassword').focus();
       document.getElementById('cancelPortalAccountEdit').hidden = false;
-      portalAccountMessage.textContent = `Enter a new password to update ${role} credentials. Passwords are stored as secure hashes.`;
+      portalAccountMessage.textContent = `Enter a new password for this ${role} account. It will change only after you select Save new password.`;
+      document.getElementById('portalAccountPassword').scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    const button = event.target.closest('[data-revoke-portal-account]');
+    const button = event.target.closest('[data-toggle-teacher-account]');
     if (!button || getPortalUser()?.role !== 'admin') return;
-    const role = button.dataset.accountRole;
-    const key = button.dataset.revokePortalAccount;
-    if (role === 'student') {
-      try {
-        const data = await requestStudentApi(`/api/auth/student-accounts/${encodeURIComponent(key)}`, { method: 'DELETE' });
-        const legacyAccounts = loadPortalAccounts().filter(account =>
-          !(account.role === 'student' && String(account.studentId) === key)
-        );
-        savePortalAccounts(legacyAccounts);
-        portalAccountMessage.textContent = data.message || 'Student portal access removed.';
-        await renderPortalAccounts();
-      } catch (error) {
-        portalAccountMessage.textContent = error.message || 'Could not remove student portal access.';
-      }
-      return;
-    }
+    const key = button.dataset.toggleTeacherAccount;
+    button.disabled = true;
     try {
-      const data = await requestStudentApi(`/api/auth/teacher-accounts/${encodeURIComponent(key)}`, { method: 'DELETE' });
-      savePortalAccounts(loadPortalAccounts().filter(account => !(account.role === 'teacher' && String(account.email || '').toLowerCase() === key.toLowerCase())));
-      portalAccountMessage.textContent = data.message || 'Teacher portal access removed.';
-      void renderPortalAccounts();
+      const data = await requestStudentApi(`/api/auth/teacher-accounts/${encodeURIComponent(key)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: button.dataset.nextStatus })
+      });
+      portalAccountMessage.textContent = data.message;
+      await renderPortalAccounts();
     } catch (error) {
-      portalAccountMessage.textContent = error.message || 'Could not remove teacher portal access.';
+      button.disabled = false;
+      portalAccountMessage.textContent = error.message || 'Could not deactivate teacher portal access.';
+    }
+  });
+  portalAccountList.addEventListener('click', async event => {
+    const button = event.target.closest('[data-toggle-student-account]');
+    if (!button || getPortalUser()?.role !== 'admin') return;
+    button.disabled = true;
+    try {
+      const result = await requestStudentApi(`/api/auth/student-accounts/${encodeURIComponent(button.dataset.toggleStudentAccount)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: button.dataset.nextStatus })
+      });
+      portalAccountMessage.textContent = result.message;
+      await renderPortalAccounts();
+    } catch (error) {
+      button.disabled = false;
+      portalAccountMessage.textContent = error.message || 'Could not update student portal access.';
     }
   });
 }
@@ -1075,6 +1135,40 @@ function localCampusDataValue(key) {
   catch { return fallback; }
 }
 
+function renameLocalSectionRecords(classId, oldSection, newSection) {
+  const subjects = localCampusDataValue('school_subjects');
+  const oldSubjectKey = `${classId}::${oldSection}`;
+  const newSubjectKey = `${classId}::${newSection}`;
+  if (Object.prototype.hasOwnProperty.call(subjects, oldSubjectKey) && !Object.prototype.hasOwnProperty.call(subjects, newSubjectKey)) {
+    subjects[newSubjectKey] = subjects[oldSubjectKey];
+    delete subjects[oldSubjectKey];
+  }
+  localStorage.setItem('school_subjects', JSON.stringify(subjects));
+  persistCampusData('school_subjects', subjects);
+
+  const marks = localCampusDataValue('school_marks');
+  const oldPrefix = `${classId}::${oldSection}::`;
+  for (const key of Object.keys(marks)) {
+    if (!key.startsWith(oldPrefix)) continue;
+    const newKey = `${classId}::${newSection}::${key.slice(oldPrefix.length)}`;
+    if (!Object.prototype.hasOwnProperty.call(marks, newKey)) {
+      marks[newKey] = marks[key];
+      delete marks[key];
+    }
+  }
+  localStorage.setItem('school_marks', JSON.stringify(marks));
+  persistCampusData('school_marks', marks);
+
+  const attendance = localCampusDataValue('attendanceRecords');
+  if (Array.isArray(attendance)) {
+    attendance.forEach(record => {
+      if (record.className === classId && (record.section || 'A') === oldSection) record.section = newSection;
+    });
+    localStorage.setItem('attendanceRecords', JSON.stringify(attendance));
+    persistCampusData('attendanceRecords', attendance);
+  }
+}
+
 function persistCampusData(key, value) {
   if (!campusDataKeys.includes(key) || getPortalUser()?.role === 'student') return;
   clearTimeout(campusDataSaveTimers.get(key));
@@ -1088,6 +1182,15 @@ function persistCampusData(key, value) {
       showAppToast(error.message || 'Unable to save campus records to MongoDB.');
     }
   }, 350));
+}
+
+async function persistCampusDataNow(key, value) {
+  if (!campusDataKeys.includes(key) || getPortalUser()?.role === 'student') return;
+  clearTimeout(campusDataSaveTimers.get(key));
+  campusDataSaveTimers.delete(key);
+  await requestStudentApi(`/api/campus-data/${encodeURIComponent(key)}`, {
+    method: 'PUT', body: JSON.stringify({ value })
+  });
 }
 
 async function syncCampusDataFromMongoDB() {
@@ -1140,6 +1243,19 @@ function saveMarks(obj) {
   void persistCampusData('school_marks', obj);
 }
 
+function parseMarksStorageKey(key) {
+  const scoped = String(key).split('::');
+  if (scoped.length >= 3) return { classId: scoped[0], section: scoped[1], subject: scoped.slice(2).join('::') };
+  const legacySeparator = String(key).indexOf('_');
+  return legacySeparator < 0
+    ? { classId: String(key), section: 'A', subject: '' }
+    : { classId: String(key).slice(0, legacySeparator), section: 'A', subject: String(key).slice(legacySeparator + 1) };
+}
+
+function getScopedMarksRecord(allMarks, classId, section, subject) {
+  return allMarks[`${classId}::${section}::${subject}`] || allMarks[`${classId}_${subject}`] || null;
+}
+
 // ID Generator (Year-linked)
 function generateStudentId(classId) {
   const currentYear = new Date().getFullYear();
@@ -1174,7 +1290,7 @@ function renderProgressDashboard(students = loadAllStudents()) {
   const scopedStudents = ownStudent ? students.filter(student => String(student.id) === String(ownStudent.id)) : students;
   const scopedClasses = ownStudent
     ? classes.filter(item => item.id === ownStudent.class)
-    : classes.filter(item => students.some(student => student.class === item.id));
+    : classes;
   const classIds = new Set(scopedClasses.map(item => item.id));
   const attendanceRecords = loadAttendance().filter(record => classIds.has(record.className));
   const attendanceEntries = attendanceRecords.flatMap(record =>
@@ -1190,7 +1306,7 @@ function renderProgressDashboard(students = loadAllStudents()) {
   let marksPossible = 0;
   const allMarks = loadMarks();
   Object.entries(allMarks).forEach(([key, record]) => {
-    const classId = key.split('_')[0];
+    const { classId } = parseMarksStorageKey(key);
     if (!classIds.has(classId)) return;
     const config = record.config || {};
     const limits = config.maxMarks || {};
@@ -1252,7 +1368,7 @@ function renderProgressDashboard(students = loadAllStudents()) {
   setValue('progressTotalStudents', String(scopedStudents.length));
   setValue('progressStudentsNote', ownStudent ? 'Your student profile' : 'Currently enrolled');
   setValue('progressTotalClasses', String(scopedClasses.length));
-  setValue('progressClassesNote', ownStudent ? 'Your enrolled class' : 'Classes with enrollments');
+  setValue('progressClassesNote', ownStudent ? 'Your enrolled class' : 'Available classes');
   setValue('progressAttendanceRate', attendanceRate === null ? '—' : `${attendanceRate}%`);
   setValue('progressAttendanceNote', markedCount ? `${presentCount} present of ${markedCount} marked` : 'No attendance recorded');
   setValue('progressAcademicAverage', academicAverage === null ? '—' : `${academicAverage}%`);
@@ -1383,7 +1499,7 @@ function renderCards(filterText = '') {
     card.appendChild(iconWrap);
 
     card.addEventListener('click', () => {
-      navigateAppView('class', c.id);
+      navigateAppView(portalRole === 'admin' ? 'sections' : 'class', c.id);
     });
     classesGrid.appendChild(card);
   });
@@ -1405,10 +1521,10 @@ function getPortalUser() {
 
 const APP_HISTORY_STATE_KEY = 'studentRecordSystem';
 
-function setAppHistoryState(view, classId, replace = false) {
+function setAppHistoryState(view, classId, section, replace = false) {
   const state = {
     ...(window.history.state && typeof window.history.state === 'object' ? window.history.state : {}),
-    [APP_HISTORY_STATE_KEY]: { view, ...(classId ? { classId } : {}) }
+    [APP_HISTORY_STATE_KEY]: { view, ...(classId ? { classId } : {}), ...(section ? { section } : {}) }
   };
   if (replace) window.history.replaceState(state, '', window.location.href);
   else window.history.pushState(state, '', window.location.href);
@@ -1422,6 +1538,7 @@ function showAllClassesPage() {
   }
   if (dashboardHome) dashboardHome.hidden = true;
   if (allClassesView) allClassesView.hidden = false;
+  if (sectionManagementView) sectionManagementView.hidden = true;
   const moduleView = document.getElementById('sidebarModuleView');
   if (moduleView) moduleView.hidden = true;
   document.querySelectorAll('.class-nav-item').forEach(item => item.classList.remove('selected'));
@@ -1438,6 +1555,7 @@ function showDashboardPage() {
     classDashboard.hidden = true;
   }
   if (allClassesView) allClassesView.hidden = true;
+  if (sectionManagementView) sectionManagementView.hidden = true;
   if (dashboardHome) dashboardHome.hidden = false;
   const moduleView = document.getElementById('sidebarModuleView');
   if (moduleView) moduleView.hidden = true;
@@ -1454,6 +1572,8 @@ function restoreAppHistoryState(state) {
     showClassDashboard(appState.classId);
     return;
   }
+  if (appState?.view === 'sections' && classes.some(item => item.id === appState.classId)) { showSectionPicker(appState.classId); return; }
+  if (appState?.view === 'section-roster' && classes.some(item => item.id === appState.classId)) { showSectionRoster(appState.classId, appState.section); return; }
   if (appState?.view === 'all-classes') {
     showAllClassesPage();
     return;
@@ -1461,18 +1581,745 @@ function restoreAppHistoryState(state) {
   showDashboardPage();
 }
 
-function navigateAppView(view, classId) {
+function navigateAppView(view, classId, section) {
   const user = getPortalUser();
   if (!user) return;
-  setAppHistoryState(view, classId);
+  setAppHistoryState(view, classId, section);
   if (view === 'class') {
     if (classDashboard) delete classDashboard.dataset.sidebarModuleOrigin;
     showClassDashboard(classId);
   } else if (view === 'all-classes') {
     showAllClassesPage();
+  } else if (view === 'sections') {
+    showSectionPicker(classId);
+  } else if (view === 'section-roster') {
+    showSectionRoster(classId, section);
   } else {
     showDashboardPage();
   }
+}
+
+async function showSectionPicker(classId) {
+  const cls = classes.find(item => item.id === String(classId));
+  if (!cls || !sectionManagementView) return;
+  activeSectionContext = { classId: cls.id, course: cls.label, section: '' };
+  if (classDashboard) classDashboard.hidden = true;
+  if (dashboardHome) dashboardHome.hidden = true;
+  if (allClassesView) allClassesView.hidden = true;
+  sectionManagementView.hidden = false;
+  const moduleView = document.getElementById('sidebarModuleView'); if (moduleView) moduleView.hidden = true;
+  sectionManagementView.innerHTML = `<nav class="section-breadcrumb" aria-label="Breadcrumb"><button type="button" data-dashboard>Dashboard</button><span>›</span><button type="button" data-section-back>All Classes</button><span>›</span><strong>${escapeHtml(cls.label)}</strong></nav><div class="all-classes-page-heading"><div><span class="admin-eyebrow">CLASS DIRECTORY</span><h2>${escapeHtml(cls.label)} – Select Your Section</h2><p>Choose a section to view its students. Each section can hold up to 40 active students.</p></div><button class="btn primary" type="button" data-add-section>Add section</button></div><div class="section-picker-grid" data-sections-content><p>Loading live section counts…</p></div><div data-unassigned-students></div>`;
+  sectionManagementView.querySelector('[data-section-back]').addEventListener('click', () => navigateAppView('all-classes'));
+  sectionManagementView.querySelector('[data-dashboard]').addEventListener('click', () => navigateAppView('dashboard'));
+  sectionManagementView.querySelector('[data-add-section]').addEventListener('click', async () => {
+    const section = prompt('Enter a section name (letters, numbers, hyphens, or underscores):');
+    if (!section?.trim()) return;
+    try {
+      await requestStudentApi('/api/section-management/sections', { method: 'POST', body: JSON.stringify({ course: cls.label, section: section.trim() }) });
+      await showSectionPicker(cls.id);
+    } catch (error) {
+      showAppToast(error.message || 'Could not add this section.');
+    }
+  });
+  try {
+    const { sections, archivedSections = [], unassignedCount } = await requestStudentApi(`/api/students/sections?course=${encodeURIComponent(cls.label)}`);
+    sectionManagementView.querySelector('[data-sections-content]').innerHTML = `${sections.map(item => `<article class="section-picker-item"><button class="section-picker-card ${item.full ? 'is-full' : ''}" type="button" data-section="${escapeHtml(item.section)}"><span class="section-picker-top"><strong>Section ${escapeHtml(item.section)}</strong><span>${item.full ? 'FULL' : `${item.available} seats left`}</span></span><span class="section-picker-count">${item.count}<small> / ${item.capacity} students</small></span><span class="section-picker-meter"><i style="width:${Math.min(100, item.count / item.capacity * 100)}%"></i></span><span class="section-picker-note">${item.full ? 'Capacity reached' : `${item.available} available seats`} · Class teacher: ${escapeHtml(item.classTeacher)}</span></button><button class="btn ghost section-rename-button" type="button" data-edit-section="${escapeHtml(item.section)}">Rename</button><button class="btn danger" type="button" data-toggle-section="${escapeHtml(item.section)}" data-next-active="false">Delete</button></article>`).join('')}${archivedSections.length ? `<h3 class="section-archive-heading">Deleted sections · recovery</h3>${archivedSections.map(item => `<article class="section-picker-item archived-section"><div class="section-picker-card"><span class="section-picker-top"><strong>Section ${escapeHtml(item.section)}</strong><span>Deleted</span></span><span class="section-picker-note">${item.count} active student${item.count === 1 ? '' : 's'} · Data is preserved</span></div><button class="btn primary" type="button" data-toggle-section="${escapeHtml(item.section)}" data-next-active="true">Restore</button></article>`).join('')}` : ''}`;
+    sectionManagementView.querySelectorAll('[data-section]').forEach(button => button.addEventListener('click', () => navigateAppView('section-roster', cls.id, button.dataset.section)));
+    sectionManagementView.querySelectorAll('[data-edit-section]').forEach(button => button.addEventListener('click', async () => {
+      const newSection = prompt(`Rename Section ${button.dataset.editSection} to:`, button.dataset.editSection);
+      if (!newSection?.trim() || newSection.trim().toUpperCase() === button.dataset.editSection) return;
+      try {
+        await requestStudentApi('/api/section-management/sections', {
+          method: 'PATCH',
+          body: JSON.stringify({ course: cls.label, section: button.dataset.editSection, newSection: newSection.trim() }),
+        });
+        renameLocalSectionRecords(cls.id, button.dataset.editSection, newSection.trim().toUpperCase());
+        await showSectionPicker(cls.id);
+      } catch (error) {
+        showAppToast(error.message || 'Could not rename this section.');
+      }
+    }));
+    sectionManagementView.querySelectorAll('[data-toggle-section]').forEach(button => button.addEventListener('click', async () => {
+      const active = button.dataset.nextActive === 'true';
+      if (!active && !confirm(`Delete Section ${button.dataset.toggleSection}? It will be moved to recovery and its records will be preserved.`)) return;
+      try {
+        const result = await requestStudentApi('/api/section-management/sections/status', { method: 'PATCH', body: JSON.stringify({ course: cls.label, section: button.dataset.toggleSection, active }) });
+        await showSectionPicker(cls.id);
+        showAppToast(result.message);
+      } catch (error) {
+        showAppToast(error.message || 'Could not update this section.');
+      }
+    }));
+    const unassigned = sectionManagementView.querySelector('[data-unassigned-students]');
+    if (unassignedCount) unassigned.innerHTML = `<p class="section-unassigned-note">${unassignedCount} active student${unassignedCount === 1 ? '' : 's'} could not be assigned to an available section because section capacity is full. Their records are preserved.</p>`;
+  } catch (error) {
+    sectionManagementView.querySelector('[data-sections-content]').innerHTML = `<p class="section-load-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function showSectionRoster(classId, section) {
+  const cls = classes.find(item => item.id === String(classId));
+  if (!cls || !/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(String(section))) return showSectionPicker(classId);
+  activeAttendanceDate = localIsoDate(new Date());
+  activeSectionContext = { classId: cls.id, course: cls.label, section };
+  if (classDashboard) classDashboard.hidden = true;
+  if (dashboardHome) dashboardHome.hidden = true;
+  if (allClassesView) allClassesView.hidden = true;
+  sectionManagementView.hidden = false;
+  const moduleView = document.getElementById('sidebarModuleView'); if (moduleView) moduleView.hidden = true;
+  sectionManagementView.innerHTML = `<nav class="section-breadcrumb" aria-label="Breadcrumb"><button type="button" data-dashboard>Dashboard</button><span>›</span><button type="button" data-all-classes>All Classes</button><span>›</span><button type="button" data-section-back>${escapeHtml(cls.label)}</button><span>›</span><strong>Section ${section}</strong></nav><div data-section-workspace><p role="status">Loading section workspace…</p></div>`;
+  sectionWorkspaceController?.abort();
+  sectionWorkspaceController = new AbortController();
+  const { signal } = sectionWorkspaceController;
+  sectionManagementView.addEventListener('click', handleSectionWorkspaceClick, { signal });
+  sectionManagementView.addEventListener('submit', handleSectionWorkspaceSubmit, { signal });
+  sectionManagementView.addEventListener('input', event => { if (event.target.matches('[data-student-search]')) renderSectionStudents(activeSectionWorkspace); }, { signal });
+  sectionManagementView.addEventListener('change', event => {
+    if (event.target.matches('[data-gender-filter]')) renderSectionStudents(activeSectionWorkspace);
+    if (event.target.matches('[data-status-filter]')) renderSectionStudents(activeSectionWorkspace);
+    if (event.target.matches('[data-attendance-date]')) { activeAttendanceDate = event.target.value; refreshSectionWorkspace('attendance', { date: activeAttendanceDate }); }
+    if (event.target.matches('[data-attendance-period]')) renderSectionAttendance(activeSectionWorkspace, sectionManagementView.querySelector('[data-section-panel]'));
+    if (event.target.matches('[data-attendance-toggle]')) {
+      void saveSectionAttendanceToggle(event.target);
+    }
+  }, { signal });
+  sectionManagementView.querySelector('[data-section-back]')?.addEventListener('click', () => navigateAppView('sections', cls.id));
+  sectionManagementView.querySelector('[data-all-classes]')?.addEventListener('click', () => navigateAppView('all-classes'));
+  sectionManagementView.querySelector('[data-dashboard]')?.addEventListener('click', () => navigateAppView('dashboard'));
+  try {
+    const data = await requestStudentApi(`/api/section-management/section?course=${encodeURIComponent(cls.label)}&section=${section}&date=${encodeURIComponent(activeAttendanceDate)}`);
+    const records = data.students.map(mongoStudentToRosterRecord);
+    const loadedIds = new Set(records.map(student => String(student.id)));
+    const cache = loadAllStudents().filter(student => !loadedIds.has(String(student.id)) && !(student.class === cls.id && student.section === section));
+    saveAllStudents([...cache, ...records]);
+    activeSectionWorkspace = { ...data, students: records };
+    activeSectionWorkspace.archivedStudents = (data.archivedStudents || []).map(mongoStudentToRosterRecord);
+    renderSectionWorkspace('students');
+  } catch (error) {
+    sectionManagementView.querySelector('[data-section-workspace]').innerHTML = `<p class="section-load-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function sectionScopeQuery(extra = {}) {
+  const params = new URLSearchParams({ course: activeSectionContext.course, section: activeSectionContext.section, ...extra });
+  return `?${params.toString()}`;
+}
+
+function renderSectionWorkspace(tab = 'students') {
+  const data = activeSectionWorkspace;
+  if (!data) return;
+  const host = sectionManagementView.querySelector('[data-section-workspace]');
+  if (!host) return;
+  const classTeacher = data.teachers.find(item => item.isClassTeacher)?.teacher?.name || 'Not assigned';
+  host.innerHTML = `<div class="section-workspace-heading"><div><span class="admin-eyebrow">${escapeHtml(data.academicYear)} · SECTION ${escapeHtml(data.section)}</span><h1>${escapeHtml(data.course)} · Section ${escapeHtml(data.section)}</h1><p>Class teacher: <strong>${escapeHtml(classTeacher)}</strong></p></div><button class="btn primary" type="button" data-add-student>Add student</button></div><div class="section-stat-grid"><article><span>Total students</span><strong>${data.stats.totalStudents} / 40</strong></article><article><span>Seats available</span><strong>${data.stats.availableSeats}</strong></article><article><span>Present on selected date</span><strong data-section-present-count>${data.stats.presentToday}</strong></article><article><span>Absent on selected date</span><strong data-section-absent-count>${data.stats.absentToday}</strong></article></div><nav class="section-module-tabs" aria-label="Section modules">${[['students','Student management'],['attendance','Attendance'],['teachers','Teacher assignment'],['subjects','Subjects'],['timetable','Timetable'],['exams','Examinations & results'],['assignments','Assignments'],['documents','Student documents'],['announcements','Announcements'],['parents','Parents / guardians'],['reports','Reports & analytics'],['activity','Activity & audit']].map(([id,label]) => `<button type="button" data-section-tab="${id}" class="${tab === id ? 'active' : ''}">${label}</button>`).join('')}</nav><div class="section-module-panel" data-section-panel></div>`;
+  const panel = host.querySelector('[data-section-panel]');
+  if (tab === 'students') renderSectionStudents(data, panel);
+  if (tab === 'attendance') renderSectionAttendance(data, panel);
+  if (tab === 'teachers') renderSectionTeachers(data, panel);
+  if (tab === 'subjects') renderSectionSubjects(data, panel);
+  if (tab === 'timetable') renderSectionTimetable(data, panel);
+  if (tab === 'exams') renderSectionExams(data, panel);
+  if (tab === 'assignments') renderSectionAssignments(data, panel);
+  if (tab === 'documents') renderSectionDocuments(data, panel);
+  if (tab === 'announcements') renderSectionAnnouncements(data, panel);
+  if (tab === 'parents') renderSectionParents(data, panel);
+  if (tab === 'reports') renderSectionReports(panel);
+  if (tab === 'activity') { renderSectionActivity(panel); requestStudentApi(`/api/section-management/activity${sectionScopeQuery()}`).then(({ events }) => renderSectionActivity(panel, events)).catch(error => { panel.innerHTML = `<p class="section-load-error">${escapeHtml(error.message)}</p>`; }); }
+}
+
+function renderSectionStudents(data, target = sectionManagementView.querySelector('[data-section-panel]')) {
+  if (!target || !data) return;
+  const search = target.querySelector('[data-student-search]')?.value.trim().toLowerCase() || '';
+  const gender = target.querySelector('[data-gender-filter]')?.value || '';
+  const status = target.querySelector('[data-status-filter]')?.value || 'active';
+  const roster = status === 'archived' ? data.archivedStudents : status === 'all' ? [...data.students, ...data.archivedStudents] : data.students;
+  const rows = roster.filter(student => (!search || `${student.full_name} ${student.id} ${student.email}`.toLowerCase().includes(search)) && (!gender || student.gender === gender));
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Student records</h2><p>Search, filter, edit, transfer, restore or archive records in this section.</p></div><div class="section-inline-tools"><input class="input" data-student-search type="search" placeholder="Name or admission number" aria-label="Search section students"/><select class="input" data-gender-filter aria-label="Filter by gender"><option value="">All genders</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select><select class="input" data-status-filter aria-label="Filter by status"><option value="active">Active</option><option value="archived">Archived</option><option value="all">All status</option></select></div></div>${rows.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Admission / USN</th><th>Name</th><th>Gender</th><th>Status</th><th>Guardian</th><th>Contact</th><th>Actions</th></tr></thead><tbody>${rows.map(student => `<tr><td>${escapeHtml(student.id)}</td><td><strong>${escapeHtml(student.full_name)}</strong><small>${escapeHtml(student.email)}</small></td><td>${escapeHtml(student.gender || '—')}</td><td>${student.status === 'leaved' ? 'Archived' : 'Active'}</td><td>${escapeHtml(student.father_name || student.mother_name || '—')}</td><td>${escapeHtml(student.phone || student.father_phone || student.mother_phone || '—')}</td><td><button type="button" class="btn ghost section-edit-student" data-student-id="${escapeHtml(student.id)}">Edit</button> ${student.status === 'leaved' ? `<button type="button" class="btn ghost section-restore-student" data-student-id="${escapeHtml(student.id)}">Restore</button>` : `<button type="button" class="btn ghost section-archive-student" data-student-id="${escapeHtml(student.id)}">Archive</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>No students match this section</strong><p>Try another filter or add a student.</p></div>'}`;
+  target.querySelector('[data-student-search]')?.setAttribute('value', search);
+  target.querySelector('[data-gender-filter]').value = gender;
+  target.querySelector('[data-status-filter]').value = status;
+}
+
+function updateSectionAttendanceCounts(stats) {
+  if (!activeSectionWorkspace || !stats) return;
+  activeSectionWorkspace.stats = { ...activeSectionWorkspace.stats, presentToday: stats.present, absentToday: stats.absent, lateToday: stats.late, unmarkedToday: stats.unmarked || 0 };
+  const present = sectionManagementView.querySelector('[data-section-present-count]');
+  const absent = sectionManagementView.querySelector('[data-section-absent-count]');
+  if (present) present.textContent = String(stats.present);
+  if (absent) absent.textContent = String(stats.absent);
+  const livePresent = sectionManagementView.querySelector('[data-attendance-present]');
+  const liveAbsent = sectionManagementView.querySelector('[data-attendance-absent]');
+  const liveLate = sectionManagementView.querySelector('[data-attendance-late]');
+  const liveUnmarked = sectionManagementView.querySelector('[data-attendance-unmarked]');
+  const liveRate = sectionManagementView.querySelector('[data-attendance-rate]');
+  const saveButton = sectionManagementView.querySelector('[data-save-attendance]');
+  if (livePresent) livePresent.textContent = `${stats.present} present`;
+  if (liveAbsent) liveAbsent.textContent = `${stats.absent} absent`;
+  if (liveLate) liveLate.textContent = `${stats.late} late`;
+  if (liveUnmarked) liveUnmarked.textContent = `${stats.unmarked || 0} unmarked`;
+  if (liveRate) liveRate.textContent = `${stats.total ? Math.round(stats.present / stats.total * 100) : 0}% present`;
+  if (saveButton) saveButton.disabled = sectionAttendancePendingIds.size === 0;
+}
+
+function calculateSectionAttendanceCounts() {
+  const students = activeSectionWorkspace?.students || [];
+  const counts = { present: 0, absent: 0, late: 0, unmarked: 0, total: students.length };
+  for (const student of students) {
+    const status = sectionAttendanceState.get(String(student.id));
+    if (status === 'Present') counts.present += 1;
+    else if (status === 'Absent') counts.absent += 1;
+    else if (status === 'Late') counts.late += 1;
+    else counts.unmarked += 1;
+  }
+  return counts;
+}
+
+function syncSectionAttendanceToggle(toggle, status) {
+  toggle.checked = status === 'Present';
+  const wrapper = toggle.closest('.section-attendance-toggle');
+  const state = wrapper?.querySelector('[data-attendance-state]');
+  wrapper?.classList.toggle('is-present', toggle.checked);
+  if (state) state.textContent = status;
+}
+
+function getSectionAttendanceEntries() {
+  if (!activeSectionWorkspace) throw new Error('The active section roster is unavailable. Reload the section and try again.');
+  const toggles = new Map([...sectionManagementView.querySelectorAll('[data-attendance-toggle]')].map(toggle => [toggle.name.slice('attendance-'.length), toggle]));
+  const students = activeSectionWorkspace.students || [];
+  if (toggles.size !== students.length) throw new Error('The attendance controls do not match the active student roster. Reload the section and try again.');
+  return students.map(student => {
+    const studentId = String(student.id);
+    const toggle = toggles.get(studentId);
+    const status = sectionAttendanceState.get(studentId);
+    if (!toggle || !['Present', 'Absent', 'Late', 'Unmarked'].includes(status)) throw new Error('An active student is missing a valid attendance status. Reload the section and try again.');
+    return { studentId, status };
+  });
+}
+
+async function saveSectionAttendanceEntries(entries, changedStudentIds, date, feedback, toggles = []) {
+  const scope = { ...activeSectionContext };
+  const operation = sectionAttendanceWriteQueue.catch(() => {}).then(() => performSectionAttendanceSave(entries, changedStudentIds, date, feedback, toggles, scope));
+  sectionAttendanceWriteQueue = operation.catch(() => {});
+  return operation;
+}
+
+async function performSectionAttendanceSave(entries, changedStudentIds, date, feedback, toggles, scope) {
+  const sameView = () => activeSectionContext?.course === scope.course && activeSectionContext?.section === scope.section && activeAttendanceDate === date;
+  const pending = sameView() ? sectionManagementView.querySelector('[data-attendance-pending]') : null;
+  const saveButton = sameView() ? sectionManagementView.querySelector('[data-save-attendance]') : null;
+  if (feedback) { feedback.textContent = 'Saving attendance…'; feedback.classList.remove('is-error', 'is-success'); }
+  if (pending) pending.hidden = false;
+  if (saveButton) saveButton.disabled = true;
+  toggles.forEach(toggle => { toggle.disabled = true; });
+  try {
+    const params = new URLSearchParams({ course: scope.course, section: scope.section });
+    const result = await requestStudentApi(`/api/section-management/attendance?${params}`, {
+      method: 'POST', body: JSON.stringify({ date, entries, changedStudentIds }),
+    });
+    const stateScope = `${scope.course}|${scope.section}|${date}`;
+    const draft = sectionAttendanceDrafts.get(stateScope);
+    if (draft) {
+      const savedById = new Map((result.attendance?.entries || []).map(entry => [entry.studentId, entry.status]));
+      const submittedById = new Map(entries.map(entry => [entry.studentId, entry.status]));
+      for (const studentId of changedStudentIds) {
+        draft.pendingIds.delete(studentId);
+        draft.state.set(studentId, savedById.get(studentId) || submittedById.get(studentId) || 'Unmarked');
+      }
+    }
+    if (sameView()) {
+      activeSectionWorkspace.attendanceDate = date;
+      activeSectionWorkspace.attendance = result.attendance;
+      const savedById = new Map((result.attendance?.entries || []).map(entry => [entry.studentId, entry.status]));
+      for (const student of activeSectionWorkspace.students) {
+        const studentId = String(student.id);
+        if (!sectionAttendancePendingIds.has(studentId)) sectionAttendanceState.set(studentId, savedById.get(studentId) || 'Unmarked');
+      }
+      for (const toggle of sectionManagementView.querySelectorAll('[data-attendance-toggle]')) {
+        const studentId = toggle.name.slice('attendance-'.length);
+        const status = sectionAttendanceState.get(studentId) || 'Unmarked';
+        syncSectionAttendanceToggle(toggle, status);
+      }
+      updateSectionAttendanceCounts(calculateSectionAttendanceCounts());
+      const history = activeSectionWorkspace.attendanceHistory || [];
+      const dateKey = new Date(result.attendance.date).toISOString().slice(0, 10);
+      activeSectionWorkspace.attendanceHistory = [result.attendance, ...history.filter(item => new Date(item.date).toISOString().slice(0, 10) !== dateKey)];
+      const report = sectionManagementView.querySelector('[data-attendance-history]');
+      if (report) report.innerHTML = renderSectionAttendanceHistory(activeSectionWorkspace, sectionManagementView.querySelector('[data-attendance-period]')?.value || 'all');
+      if (feedback) { feedback.textContent = `Saved attendance for ${changedStudentIds.length} students.`; feedback.classList.add('is-success'); }
+    }
+  } catch (error) {
+    if (feedback) { feedback.textContent = `Attendance was not saved: ${error.message || 'Please retry.'}`; feedback.classList.add('is-error'); }
+    throw error;
+  } finally {
+    toggles.forEach(toggle => { toggle.disabled = false; });
+    if (pending) pending.hidden = true;
+    if (saveButton) saveButton.disabled = sectionAttendancePendingIds.size === 0;
+  }
+}
+
+async function saveSectionAttendanceToggle(toggle) {
+  const studentId = toggle.name.slice('attendance-'.length);
+  const nextStatus = toggle.checked ? 'Present' : 'Absent';
+  sectionAttendanceState.set(studentId, nextStatus);
+  sectionAttendancePendingIds.add(studentId);
+  syncSectionAttendanceToggle(toggle, nextStatus);
+  updateSectionAttendanceCounts(calculateSectionAttendanceCounts());
+  const date = sectionManagementView.querySelector('[data-attendance-date]')?.value || activeAttendanceDate;
+  const feedback = sectionManagementView.querySelector('[data-attendance-feedback]');
+  const toggles = [...sectionManagementView.querySelectorAll('[data-attendance-toggle]')];
+  try {
+    await saveSectionAttendanceEntries(getSectionAttendanceEntries(), [studentId], date, feedback, toggles);
+  } catch (error) {
+    if (feedback) {
+      feedback.textContent = `Attendance was not saved: ${error.message || 'Please retry.'}`;
+      feedback.classList.add('is-error');
+      feedback.classList.remove('is-success');
+    }
+  }
+}
+
+function renderSectionAttendanceHistory(data, period = 'all') {
+  const earliest = new Date();
+  earliest.setDate(earliest.getDate() - (period === 'weekly' ? 7 : period === 'monthly' ? 30 : 90));
+  const history = (data.attendanceHistory || []).filter(session => new Date(session.date) >= earliest);
+  if (!history.length) return '<p class="muted">No attendance sessions recorded for this period.</p>';
+  return `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Date</th><th>Present</th><th>Absent</th><th>Unmarked</th><th>Late</th><th>Attendance rate</th></tr></thead><tbody>${history.map(session => { const entries = session.entries || []; const present = entries.filter(item => item.status === 'Present').length; const absent = entries.filter(item => item.status === 'Absent').length; const late = entries.filter(item => item.status === 'Late').length; const unmarked = Math.max(0, data.students.length - present - absent - late); return `<tr><td>${new Date(session.date).toLocaleDateString()}</td><td>${present}</td><td>${absent}</td><td>${unmarked}</td><td>${late}</td><td>${data.students.length ? Math.round(present / data.students.length * 100) : 0}%</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+
+function renderSectionAttendance(data, target) {
+  const date = data.attendanceDate || activeAttendanceDate || localIsoDate(new Date());
+  const stateScope = `${activeSectionContext.course}|${activeSectionContext.section}|${date}`;
+  const savedById = new Map((data.attendance?.entries || []).map(item => [String(item.studentId), item.status]));
+  if (stateScope !== sectionAttendanceStateScope) {
+    if (sectionAttendanceStateScope) {
+      sectionAttendanceDrafts.set(sectionAttendanceStateScope, { state: sectionAttendanceState, pendingIds: sectionAttendancePendingIds });
+    }
+    sectionAttendanceStateScope = stateScope;
+    const draft = sectionAttendanceDrafts.get(stateScope);
+    sectionAttendanceState = draft?.state || new Map();
+    sectionAttendancePendingIds = draft?.pendingIds || new Set();
+    sectionAttendanceDrafts.set(stateScope, { state: sectionAttendanceState, pendingIds: sectionAttendancePendingIds });
+  }
+  for (const student of data.students) {
+    const studentId = String(student.id);
+    const savedStatus = savedById.get(studentId);
+    if (!sectionAttendanceState.has(studentId)) {
+      const initialStatus = savedStatus === 'Absent' ? 'Absent' : 'Present';
+      sectionAttendanceState.set(studentId, initialStatus);
+      if (!savedById.has(studentId) || savedStatus === 'Late' || savedStatus === 'Unmarked') {
+        sectionAttendancePendingIds.add(studentId);
+      }
+    }
+  }
+  const period = target.querySelector('[data-attendance-period]')?.value || 'all';
+  const studentRows = data.students.map(student => {
+    const status = sectionAttendanceState.get(String(student.id));
+    const isPresent = status === 'Present';
+    const studentId = String(student.id);
+    return `<tr><td>${escapeHtml(student.full_name)}</td><td>${escapeHtml(studentId)}</td><td><div class="section-attendance-controls"><label class="section-attendance-toggle ${isPresent ? 'is-present' : ''}"><input type="checkbox" class="section-attendance-switch-input" name="attendance-${escapeHtml(studentId)}" data-attendance-toggle role="switch" aria-label="Attendance for ${escapeHtml(student.full_name)}" ${isPresent ? 'checked' : ''}/><span class="section-attendance-switch-track" aria-hidden="true"></span><span data-attendance-state>${status}</span></label></div></td></tr>`;
+  }).join('');
+  const rosterMarkup = data.students.length
+    ? `<div class="section-attendance-roster"><table class="section-roster-table"><thead><tr><th>Student</th><th>Admission / USN</th><th>Attendance</th></tr></thead><tbody>${studentRows}</tbody></table></div><div class="section-attendance-actions"><button class="btn ghost" type="button" data-mark-all-present>Mark all present</button><button class="btn primary" type="button" data-save-attendance ${sectionAttendancePendingIds.size ? '' : 'disabled'}>Save attendance</button><span data-attendance-feedback role="status">Switch on for present; switch off for absent. Save to record all pending marks.</span></div>`
+    : '<div class="section-roster-empty"><strong>No active students</strong><p>Add students before taking attendance.</p></div>';
+  const counts = calculateSectionAttendanceCounts();
+  updateSectionAttendanceCounts(counts);
+  const attendanceRate = data.students.length ? Math.round(counts.present / data.students.length * 100) : 0;
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Attendance</h2><p>Students start marked present. Switch off anyone who is absent.</p><div class="attendance-live-counts"><span class="attendance-count present-count" data-attendance-present>${counts.present} present</span><span class="attendance-count absent-count" data-attendance-absent>${counts.absent} absent</span><span class="attendance-count late-count" data-attendance-late>${counts.late} late</span><span class="attendance-count unmarked-count" data-attendance-unmarked>${counts.unmarked} unmarked</span><span class="attendance-count rate-count" data-attendance-rate>${attendanceRate}% present</span><span class="attendance-count saving-count" data-attendance-pending hidden>Saving…</span></div></div><label>Attendance date<input class="input" type="date" data-attendance-date value="${date}"/></label></div>${rosterMarkup}<div class="section-panel-heading"><div><h2>Attendance reports</h2><p>Daily, weekly and monthly totals for this section.</p></div><select class="input" data-attendance-period><option value="all" ${period === 'all' ? 'selected' : ''}>Last 90 days</option><option value="weekly" ${period === 'weekly' ? 'selected' : ''}>Last 7 days</option><option value="monthly" ${period === 'monthly' ? 'selected' : ''}>Last 30 days</option></select></div><div data-attendance-history>${renderSectionAttendanceHistory(data, period)}</div>`;
+}
+
+function renderSectionTeachers(data, target) {
+  const options = data.teacherDirectory.map(item => `<option value="${item.id}">${escapeHtml(item.name)} · ${escapeHtml(item.email)}</option>`).join('');
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Teacher assignment</h2><p>Assign teachers to this class section and choose its class teacher.</p></div></div><form data-section-teacher-form class="section-form-grid"><label>Teacher<select class="input" name="teacherId" required><option value="">Choose teacher</option>${options}</select></label><label class="section-checkbox"><input type="checkbox" name="isClassTeacher"/> Set as class teacher</label><button class="btn primary" type="submit">Save assignment</button></form>${data.teachers.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Teacher</th><th>Email</th><th>Role</th><th>Subjects</th><th></th></tr></thead><tbody>${data.teachers.map(item => `<tr><td>${escapeHtml(item.teacher?.name || 'Unknown')}</td><td>${escapeHtml(item.teacher?.email || '')}</td><td>${item.isClassTeacher ? 'Class teacher' : 'Subject teacher'}</td><td>${(item.subjects || []).map(escapeHtml).join(', ') || '—'}</td><td><button type="button" class="btn ghost" data-remove-teacher="${item._id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>No teachers assigned</strong><p>Assign a teacher to enable subject and timetable planning.</p></div>'}`;
+}
+
+function renderSectionSubjects(data, target) {
+  const options = data.teacherDirectory.map(item => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('');
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Subjects</h2><p>Maintain this section’s subject list and subject teacher.</p></div></div><form data-section-subject-form class="section-form-grid"><input type="hidden" name="subjectId"/><label>Subject code<input class="input" name="code" maxlength="20" required/></label><label>Subject name<input class="input" name="name" maxlength="100" required/></label><label>Teacher<select class="input" name="teacherId"><option value="">Not assigned</option>${options}</select></label><button class="btn primary" type="submit" data-subject-submit>Add subject</button><button class="btn ghost" type="button" data-cancel-subject-edit hidden>Cancel edit</button></form>${data.subjects.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Code</th><th>Subject</th><th>Teacher</th><th>Status</th><th>Action</th></tr></thead><tbody>${data.subjects.map(item => `<tr><td>${escapeHtml(item.code)}</td><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.teacher?.name || 'Not assigned')}</td><td>${item.active ? 'Active' : 'Inactive'}</td><td><button class="btn ghost" type="button" data-edit-subject="${item._id}">Edit</button> <button class="btn ghost" type="button" data-toggle-subject="${item._id}" data-active="${item.active}">${item.active ? 'Deactivate' : 'Activate'}</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>No subjects added yet</strong><p>Add the subject list before building the timetable or exams.</p></div>'}`;
+}
+
+function renderSectionTimetable(data, target) {
+  const daysList = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const periodsList = [1, 2, 3, 4, 5, 6];
+  const settings = loadCampusSettings();
+  const lunchConfigured = Boolean(settings.lunchStart && settings.lunchEnd);
+  const slotMap = new Map(data.timetable.map(item => [`${item.day}-${item.period}`, item]));
+
+  const emptySlots = [];
+  for (const d of daysList) {
+    for (const p of periodsList) {
+      if (!slotMap.has(`${d}-${p}`)) emptySlots.push(`${d.slice(0, 3)} P${p}`);
+    }
+  }
+
+  const alertHtml = emptySlots.length
+    ? `<div role="alert" style="margin-bottom:16px;padding:14px 16px;border:1px solid #fca5a5;border-radius:12px;background:#fef2f2;color:#991b1b;font-size:13px;font-weight:700;">
+        ⚠️ Red Alert: ${escapeHtml(data.course)} Section ${escapeHtml(data.section)} has ${emptySlots.length} empty class period${emptySlots.length === 1 ? '' : 's'} (${escapeHtml(emptySlots.slice(0, 8).join(', '))}${emptySlots.length > 8 ? '…' : ''}). Assign a teacher and subject to every period so no class is left free.
+       </div>`
+    : `<div style="margin-bottom:16px;padding:12px 16px;border:1px solid #bbf7d0;border-radius:12px;background:#f0fdf4;color:#166534;font-size:13px;font-weight:700;">
+        ✓ Complete: All ${daysList.length * periodsList.length} periods for ${escapeHtml(data.course)} Section ${escapeHtml(data.section)} are assigned.
+       </div>`;
+
+  const subjects = data.subjects.filter(item => item.active).map(item => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.name)}</option>`).join('');
+  const teachers = data.teacherDirectory.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('');
+
+  const matrixHtml = `
+    <div class="section-roster-table-wrap" style="margin-bottom:20px;">
+      <table class="section-roster-table">
+        <thead>
+          <tr>
+            <th>Day / Period</th>
+            ${periodsList.map(p => `<th>Period ${p}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${daysList.map(day => `
+            <tr>
+              <td><strong>${day}</strong></td>
+              ${periodsList.map(p => {
+                const slot = slotMap.get(`${day}-${p}`);
+                if (!slot) {
+                  return `<td style="background:#fff1f2;color:#be123c;border:1px solid #fecdd3;font-size:11px;font-weight:700;">⚠ Empty Class</td>`;
+                }
+                const subName = data.subjects.find(s => s.code === slot.subjectCode)?.name || slot.subjectCode;
+                return `<td style="background:#f8fafc;">
+                  <strong>${escapeHtml(subName)}</strong>
+                  <small>${escapeHtml(slot.teacher?.name || 'Teacher')} · ${escapeHtml(slot.startTime)}–${escapeHtml(slot.endTime)}</small>
+                  <button class="btn ghost" type="button" data-edit-timetable="${slot._id}" data-day="${escapeHtml(slot.day)}" data-period="${slot.period}" data-subject="${escapeHtml(slot.subjectCode)}" data-teacher="${escapeHtml(slot.teacherId)}" data-start="${escapeHtml(slot.startTime)}" data-end="${escapeHtml(slot.endTime)}" data-room="${escapeHtml(slot.room || '')}" style="margin-top:4px;padding:3px 7px;font-size:11px;">Edit</button>
+                  <button class="btn ghost" type="button" data-remove-timetable="${slot._id}" aria-label="Delete ${escapeHtml(day)} period ${slot.period}" title="Delete ${day} period ${slot.period}" style="margin-top:4px;padding:3px 7px;font-size:11px;">Delete</button>
+                </td>`;
+              }).join('')}
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  target.innerHTML = `
+    <div class="section-panel-heading"><div><h2>Weekly timetable</h2><p>Assign teachers and subjects across all periods. Empty class slots trigger a red alert.</p></div><div class="section-inline-tools"><button class="btn ghost" type="button" data-copy-monday ${data.timetable.some(item => item.day === 'Monday') ? '' : 'disabled title="Add at least one Monday period first."'}>Copy Monday to all days</button></div></div>
+    <div class="section-lunch-banner" style="margin:0 0 12px;padding:12px;border-radius:10px;background:#fff7e6;color:#74551d;font-weight:700;">${lunchConfigured ? `Lunch break every day · ${escapeHtml(settings.lunchStart)}–${escapeHtml(settings.lunchEnd)}` : 'Daily lunch time is not set yet.'} Periods cannot overlap the lunch break; adjust the schedule first if needed.</div>
+    <form data-section-lunch-form class="section-form-grid section-lunch-form">
+      <label>Lunch starts<input class="input" type="time" name="lunchStart" value="${escapeHtml(settings.lunchStart || '')}" required></label>
+      <label>Lunch ends<input class="input" type="time" name="lunchEnd" value="${escapeHtml(settings.lunchEnd || '')}" required></label>
+      <button class="btn primary" type="submit">Save daily lunch</button>
+    </form>
+    ${alertHtml}
+    <form data-section-timetable-form class="section-form-grid">
+      <label>Day<select name="day" class="input" required>${daysList.map(day => `<option>${day}</option>`).join('')}</select></label>
+      <label>Period<select name="period" class="input" required>${periodsList.map(p => `<option value="${p}">Period ${p}</option>`).join('')}</select></label>
+      <label>Subject<select class="input" name="subjectCode" required><option value="">Choose subject</option>${subjects}</select></label>
+      <label>Teacher<select class="input" name="teacherId" required><option value="">Choose teacher</option>${teachers}</select></label>
+      <label>Start<input class="input" type="time" name="startTime" value="09:00" required></label>
+      <label>End<input class="input" type="time" name="endTime" value="09:45" required></label>
+      <label>Room<input class="input" name="room" maxlength="40" placeholder="Room 101"></label>
+      <button class="btn primary" type="submit" data-timetable-submit>Add period</button>
+      <button class="btn ghost" type="button" data-cancel-timetable-edit hidden>Cancel edit</button>
+    </form>
+    ${matrixHtml}`;
+}
+
+function renderSectionExams(data, target, selectedExamId = '') {
+  const exam = data.examinations.find(item => item._id === selectedExamId);
+  const activeSubjects = data.subjects.filter(item => item.active);
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Examinations & results</h2><p>Create exams, record marks, calculate totals and publish results.</p></div></div><form data-section-exam-form class="section-form-grid"><label>Exam title<input class="input" name="title" maxlength="120" required placeholder="Unit Test 1"/></label><label>Exam date<input class="input" type="date" name="examDate" required/></label><div class="section-exam-subjects">${activeSubjects.map(item => `<label><input type="checkbox" name="examSubject" value="${escapeHtml(item.code)}" checked/> ${escapeHtml(item.name)} <span>Max</span><input class="input" type="number" name="max-${escapeHtml(item.code)}" value="100" min="1" max="1000"/><span>Pass</span><input class="input" type="number" name="pass-${escapeHtml(item.code)}" value="35" min="0" max="1000"/></label>`).join('')}</div><button class="btn primary" type="submit" ${activeSubjects.length ? '' : 'disabled'}>Create exam</button></form>${data.examinations.length ? `<div class="section-exam-list">${data.examinations.map(item => `<article class="section-exam-card"><div><strong>${escapeHtml(item.title)}</strong><span>${new Date(item.examDate).toLocaleDateString()} · ${item.subjects.length} subjects · ${item.resultCount} student records · ${item.published ? 'Published' : 'Draft'}</span></div><button class="btn ghost" type="button" data-edit-exam="${item._id}">Enter / view marks</button>${item.resultCount ? `<button class="btn ghost" type="button" data-publish-exam="${item._id}" data-published="${item.published}">${item.published ? 'Unpublish' : 'Publish results'}</button>` : ''}</article>`).join('')}</div>` : '<div class="section-roster-empty"><strong>No examinations created</strong><p>Add active subjects before creating an exam.</p></div>'}${exam ? renderExamResultsForm(exam, data.students) : ''}`;
+}
+
+function renderExamResultsForm(exam, students) {
+  const results = new Map((exam.results || []).map(item => [item.studentId, item]));
+  return `<form data-exam-results-form data-exam-id="${exam._id}"><h3>${escapeHtml(exam.title)} · Marks entry</h3><div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Student</th>${exam.subjects.map(subject => `<th>${escapeHtml(subject.code)} / ${subject.maxMarks}</th>`).join('')}<th>Total</th><th>%</th></tr></thead><tbody>${students.map(student => { const result = results.get(student.id); const scores = new Map((result?.scores || []).map(item => [item.code, item.marks])); const total = exam.subjects.reduce((sum, subject) => sum + Number(scores.get(subject.code) || 0), 0); const max = exam.subjects.reduce((sum, subject) => sum + subject.maxMarks, 0); return `<tr><td>${escapeHtml(student.full_name)}<small>${escapeHtml(student.id)}</small></td>${exam.subjects.map(subject => `<td><input class="input" type="number" min="0" max="${subject.maxMarks}" name="${escapeHtml(student.id)}:${escapeHtml(subject.code)}" value="${scores.get(subject.code) ?? ''}" ${exam.published ? 'disabled' : 'required'}/></td>`).join('')}<td>${total} / ${max}</td><td>${max ? Math.round(total / max * 100) : 0}%</td></tr>`; }).join('')}</tbody></table></div><button class="btn primary" type="submit" ${exam.published ? 'disabled' : ''}>Save marks</button><span data-section-form-message role="status"></span></form>`;
+}
+
+function renderSectionAssignments(data, target) {
+  const subjects = data.subjects.filter(item => item.active).map(item => `<option>${escapeHtml(item.name)}</option>`).join('');
+  const assignments = data.work.filter(item => item.type === 'assignment');
+  const submissions = new Map();
+  for (const item of data.submissions) {
+    const key = String(item.workId);
+    if (!submissions.has(key)) submissions.set(key, []);
+    submissions.get(key).push(item);
+  }
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Assignments</h2><p>Create work for this section and review submitted answers with feedback and marks.</p></div></div><form data-section-assignment-form class="section-form-grid"><label>Title<input class="input" name="title" maxlength="140" required/></label><label>Subject<select class="input" name="subject"><option value="">General</option>${subjects}</select></label><label>Deadline<input class="input" name="dueDate" type="date" required/></label><label>Instructions<textarea class="input" name="details" maxlength="3000"></textarea></label><button class="btn primary" type="submit">Publish assignment</button></form>${assignments.length ? `<div class="section-work-list">${assignments.map(item => { const rows = submissions.get(String(item._id)) || []; return `<article class="section-work-card"><div class="section-work-card-head"><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.subject || 'General')} · Due ${item.dueDate ? new Date(item.dueDate).toLocaleDateString() : '—'}</p><small>${escapeHtml(item.details || '')}</small></div><span>${rows.length} / ${data.stats.totalStudents} submitted</span></div>${rows.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Student</th><th>Answer</th><th>Review & marks</th></tr></thead><tbody>${rows.map(row => `<tr><td>${escapeHtml(data.students.find(student => student.id === row.studentId)?.full_name || row.studentId)}</td><td>${escapeHtml(row.answer)}</td><td><form data-submission-feedback data-work-id="${item._id}" data-submission-id="${row._id}" class="section-feedback-form"><textarea class="input" name="feedback" maxlength="2000" placeholder="Feedback">${escapeHtml(row.feedback || '')}</textarea><input class="input" name="score" type="number" min="0" value="${row.score ?? ''}" placeholder="Score"/><input class="input" name="maxScore" type="number" min="1" value="${row.maxScore ?? ''}" placeholder="Max"/><button class="btn ghost" type="submit">Save review</button></form></td></tr>`).join('')}</tbody></table></div>` : '<p class="section-roster-empty">No submissions received yet.</p>'}<p class="section-pending-count">${Math.max(0, data.stats.totalStudents - rows.length)} pending submissions</p></article>`; }).join('')}</div>` : '<div class="section-roster-empty"><strong>No assignments published</strong><p>Create an assignment to collect work from this section.</p></div>'}`;
+}
+
+function renderSectionDocuments(data, target) {
+  const documents = data.work.filter(item => item.type === 'document');
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Student documents</h2><p>Upload documents for this section. Files are encrypted in MongoDB and served inline to authorized students and staff.</p></div></div><form data-section-document-form class="section-form-grid"><label>Document title<input class="input" name="title" maxlength="140" required/></label><label>Description<input class="input" name="details" maxlength="3000"/></label><label>File (PDF or image, max 1 MB)<input class="input" name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required/></label><button class="btn primary" type="submit">Upload document</button></form>${documents.length ? `<div class="section-doc-grid">${documents.map(item => `<article class="section-work-card"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.details || '')}</p><small>${escapeHtml(item.documentName)} · ${new Date(item.createdAt).toLocaleDateString()}</small><button class="btn ghost" type="button" data-section-document="${item._id}">View document</button></article>`).join('')}</div>` : '<div class="section-roster-empty"><strong>No documents shared</strong><p>Upload a certificate or required section document.</p></div>'}`;
+}
+
+function renderSectionAnnouncements(data, target) {
+  const notices = data.work.filter(item => item.type === 'announcement');
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Announcements</h2><p>Publish notices visible to students in this section.</p></div></div><form data-section-announcement-form class="section-form-grid"><label>Title<input class="input" name="title" maxlength="140" required/></label><label>Message<textarea class="input" name="details" maxlength="3000" required></textarea></label><label>Subject (optional)<select class="input" name="subject"><option value="">General</option>${data.subjects.filter(item => item.active).map(item => `<option>${escapeHtml(item.name)}</option>`).join('')}</select></label><button class="btn primary" type="submit">Publish notice</button></form>${notices.length ? `<div class="section-doc-grid">${notices.map(item => `<article class="section-work-card"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.details)}</p><small>${escapeHtml(item.subject || 'General')} · ${new Date(item.createdAt).toLocaleString()}</small></article>`).join('')}</div>` : '<div class="section-roster-empty"><strong>No announcements</strong><p>Create a section-specific notice.</p></div>'}`;
+}
+
+function renderSectionParents(data, target) {
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Parents & guardians</h2><p>Contact information from the section’s active student records.</p></div><button class="btn ghost" type="button" data-section-tab="students">Manage student records</button></div>${data.students.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Student / USN</th><th>Parent / guardian</th><th>Primary contact</th><th>Emergency contacts</th><th>Address</th></tr></thead><tbody>${data.students.map(student => `<tr><td><strong>${escapeHtml(student.full_name)}</strong><small>${escapeHtml(student.id)}</small></td><td>${escapeHtml(student.father_name || student.mother_name || '—')}</td><td>${escapeHtml(student.parent_contact || student.phone || student.father_phone || student.mother_phone || '—')}</td><td>${escapeHtml([student.father_phone, student.mother_phone].filter(Boolean).join(' · ') || '—')}</td><td>${escapeHtml([student.city, student.state, student.country].filter(Boolean).join(', ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>No active students</strong><p>Guardian contacts will appear when this section has students.</p></div>'}`;
+}
+
+function renderSectionReports(target, report = null) {
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Reports & analytics</h2><p>Attendance, assignment completion, and published exam performance.</p></div><div class="section-inline-tools"><select class="input" data-report-days><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select><button class="btn primary" type="button" data-load-section-report>Generate report</button></div></div>${report ? `<div class="section-stat-grid"><article><span>Active students</span><strong>${report.summary.students}</strong></article><article><span>Attendance rate</span><strong>${report.summary.attendanceRate === null ? '—' : `${report.summary.attendanceRate}%`}</strong></article><article><span>Submissions</span><strong>${report.summary.submissions} / ${report.summary.expectedSubmissions}</strong></article><article><span>Exam average</span><strong>${report.summary.examAverage === null ? '—' : `${report.summary.examAverage}%`}</strong></article></div><div class="section-inline-tools"><button class="btn ghost" type="button" data-export-section-report>Export student report CSV</button><button class="btn ghost" type="button" data-print-section-report>Print / Save as PDF</button></div><div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>Student / USN</th><th>Attendance</th><th>Assignments</th><th>Published exam average</th></tr></thead><tbody>${report.students.map(student => `<tr><td>${escapeHtml(student.name)}<small>${escapeHtml(student.studentId)}</small></td><td>${student.attendanceRate === null ? '—' : `${student.attendanceRate}%`} · ${student.attendance.present} present, ${student.attendance.absent} absent, ${student.attendance.unmarked} unmarked</td><td>${student.assignmentCompletion === null ? '—' : `${student.assignmentCompletion}%`}</td><td>${student.examAverage === null ? '—' : `${student.examAverage}%`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>Generate a section report</strong><p>Choose a date range to calculate attendance and academic progress.</p></div>'}`;
+  if (report) { target.dataset.report = JSON.stringify(report); target.querySelector('[data-report-days]').value = String(report.days); }
+}
+
+async function renderSectionActivity(target, events = null) {
+  target.innerHTML = `<div class="section-panel-heading"><div><h2>Section activity & audit</h2><p>Administrative actions recorded for this school, class, and section.</p></div><button class="btn ghost" type="button" data-refresh-section-activity>Refresh</button></div>${events ? events.length ? `<div class="section-roster-table-wrap"><table class="section-roster-table"><thead><tr><th>When</th><th>Actor role</th><th>Action</th><th>Outcome</th><th>Details</th></tr></thead><tbody>${events.map(item => `<tr><td>${new Date(item.createdAt).toLocaleString()}</td><td>${escapeHtml(item.actorRole)}</td><td>${escapeHtml(item.action)}</td><td>${escapeHtml(item.outcome)}</td><td>${escapeHtml(item.details)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="section-roster-empty"><strong>No scoped activity recorded yet</strong><p>New section changes will appear here.</p></div>' : '<p>Loading activity…</p>'}`;
+}
+
+async function refreshSectionWorkspace(tab = sectionManagementView.querySelector('[data-section-tab].active')?.dataset.sectionTab || 'students', extraQuery = {}) {
+  const query = tab === 'attendance' ? { date: activeAttendanceDate || localIsoDate(new Date()), ...extraQuery } : extraQuery;
+  activeSectionWorkspace = await requestStudentApi(`/api/section-management/section${sectionScopeQuery(query)}`);
+  activeSectionWorkspace.students = activeSectionWorkspace.students.map(mongoStudentToRosterRecord);
+  renderSectionWorkspace(tab);
+}
+
+async function handleSectionWorkspaceClick(event) {
+  const tab = event.target.closest('[data-section-tab]');
+  if (tab) return renderSectionWorkspace(tab.dataset.sectionTab);
+  if (event.target.closest('[data-dashboard]')) return navigateAppView('dashboard');
+  if (event.target.closest('[data-all-classes]')) return navigateAppView('all-classes');
+  if (event.target.closest('[data-section-back]')) return navigateAppView('sections', activeSectionContext.classId);
+ if (event.target.closest('[data-add-student]')) {
+    if (activeSectionWorkspace.stats.availableSeats <= 0) {
+      showAppToast(`You can't add a student. ${activeSectionWorkspace.course} Section ${activeSectionWorkspace.section} is already full.`);
+      return;
+    }
+    resetStudentFormFields(activeSectionContext.classId);
+    openFormModal(activeSectionContext.classId);
+    return;
+  }
+  const saveAttendance = event.target.closest('[data-save-attendance]');
+  if (saveAttendance) {
+    const changedStudentIds = [...sectionAttendancePendingIds];
+    if (!changedStudentIds.length) return;
+    const date = sectionManagementView.querySelector('[data-attendance-date]')?.value || activeAttendanceDate;
+    const feedback = sectionManagementView.querySelector('[data-attendance-feedback]');
+    try { await saveSectionAttendanceEntries(getSectionAttendanceEntries(), changedStudentIds, date, feedback, [...sectionManagementView.querySelectorAll('[data-attendance-toggle]')]); }
+    catch (error) { showAppToast(error.message || 'Attendance was not saved.'); }
+    return;
+  }
+  const markAll = event.target.closest('[data-mark-all-present]');
+  if (markAll) {
+    const toggles = [...sectionManagementView.querySelectorAll('[data-attendance-toggle]')];
+    const changed = toggles.filter(toggle => !toggle.checked);
+    if (!changed.length) { const feedback = sectionManagementView.querySelector('[data-attendance-feedback]'); if (feedback) feedback.textContent = 'All students are already marked present.'; return; }
+    const date = sectionManagementView.querySelector('[data-attendance-date]')?.value || activeAttendanceDate;
+    const feedback = sectionManagementView.querySelector('[data-attendance-feedback]');
+    const changedStudentIds = changed.map(toggle => toggle.name.slice('attendance-'.length));
+    changed.forEach(toggle => {
+      const studentId = toggle.name.slice('attendance-'.length);
+      sectionAttendanceState.set(studentId, 'Present');
+      sectionAttendancePendingIds.add(studentId);
+      syncSectionAttendanceToggle(toggle, 'Present');
+    });
+    updateSectionAttendanceCounts(calculateSectionAttendanceCounts());
+    markAll.disabled = true;
+    try { await saveSectionAttendanceEntries(getSectionAttendanceEntries(), changedStudentIds, date, feedback, toggles); }
+    catch (error) { showAppToast(error.message || 'Attendance was not saved.'); }
+    finally { markAll.disabled = false; }
+    return;
+  }
+  const copyMonday = event.target.closest('[data-copy-monday]');
+  if (copyMonday) {
+    copyMonday.disabled = true;
+    try {
+      const result = await requestStudentApi(`/api/section-management/timetable/copy-monday${sectionScopeQuery()}`, {
+        method: 'POST',
+        body: JSON.stringify(activeSectionContext),
+      });
+      await refreshSectionWorkspace('timetable');
+      showAppToast(result.message);
+    } catch (error) {
+      showAppToast(error.message || 'Could not copy Monday’s timetable.');
+      copyMonday.disabled = false;
+    }
+    return;
+  }
+  const edit = event.target.closest('.section-edit-student');
+  if (edit) return editStudent(edit.dataset.studentId);
+  const restore = event.target.closest('.section-restore-student');
+  if (restore) {
+    const student = activeSectionWorkspace.archivedStudents.find(item => item.id === restore.dataset.studentId);
+    if (!student || !confirm(`Restore ${student.full_name} to the active roster?`)) return;
+    try { await updateStudentInMongoDB(student._mongoId, rosterRecordToMongoStudent(student, 'active')); await refreshSectionWorkspace('students'); }
+    catch (error) { showAppToast(error.message || 'Could not restore student.'); }
+    return;
+  }
+  const archive = event.target.closest('.section-archive-student');
+  if (archive) {
+    const student = activeSectionWorkspace.students.find(item => item.id === archive.dataset.studentId);
+    if (!student || !confirm(`Move ${student.full_name} to Leaved Students?`)) return;
+    try { await updateStudentInMongoDB(student._mongoId, rosterRecordToMongoStudent(student, 'leaved')); saveAllStudents(loadAllStudents().filter(item => item.id !== student.id)); await refreshSectionWorkspace(); }
+    catch (error) { showAppToast(error.message || 'Could not archive student.'); }
+    return;
+  }
+  const toggle = event.target.closest('[data-toggle-subject]');
+  const editSubject = event.target.closest('[data-edit-subject]');
+  if (editSubject) {
+    const subject = activeSectionWorkspace.subjects.find(item => String(item._id) === editSubject.dataset.editSubject);
+    const form = sectionManagementView.querySelector('[data-section-subject-form]');
+    if (!subject || !form) return;
+    form.elements.subjectId.value = subject._id;
+    form.elements.code.value = subject.code;
+    form.elements.code.disabled = true;
+    form.elements.name.value = subject.name;
+    form.elements.teacherId.value = subject.teacherId || '';
+    form.querySelector('[data-subject-submit]').textContent = 'Save subject';
+    form.querySelector('[data-cancel-subject-edit]').hidden = false;
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const cancelSubjectEdit = event.target.closest('[data-cancel-subject-edit]');
+  if (cancelSubjectEdit) { const form = cancelSubjectEdit.closest('form'); form.reset(); form.elements.code.disabled = false; form.querySelector('[data-subject-submit]').textContent = 'Add subject'; cancelSubjectEdit.hidden = true; return; }
+  if (toggle) { try { await requestStudentApi(`/api/section-management/subjects/${toggle.dataset.toggleSubject}${sectionScopeQuery()}`, { method: 'PATCH', body: JSON.stringify({ active: toggle.dataset.active !== 'true' }) }); await refreshSectionWorkspace('subjects'); } catch (error) { showAppToast(error.message); } return; }
+  const removeTeacher = event.target.closest('[data-remove-teacher]');
+  if (removeTeacher && confirm('Remove this teacher assignment?')) { try { await requestStudentApi(`/api/teacher-assignments/${removeTeacher.dataset.removeTeacher}`, { method: 'DELETE' }); await refreshSectionWorkspace('teachers'); } catch (error) { showAppToast(error.message); } return; }
+  const removePeriod = event.target.closest('[data-remove-timetable]');
+  if (removePeriod && confirm('Remove this timetable period?')) { try { await requestStudentApi(`/api/section-management/timetable/${removePeriod.dataset.removeTimetable}${sectionScopeQuery()}`, { method: 'DELETE' }); await refreshSectionWorkspace('timetable'); } catch (error) { showAppToast(error.message); } return; }
+  const editPeriod = event.target.closest('[data-edit-timetable]');
+  if (editPeriod) {
+    const form = sectionManagementView.querySelector('[data-section-timetable-form]');
+    if (!form) return;
+    form.dataset.editId = editPeriod.dataset.editTimetable;
+    form.elements.day.value = editPeriod.dataset.day;
+    form.elements.period.value = editPeriod.dataset.period;
+    form.elements.subjectCode.value = editPeriod.dataset.subject;
+    form.elements.teacherId.value = editPeriod.dataset.teacher;
+    form.elements.startTime.value = editPeriod.dataset.start;
+    form.elements.endTime.value = editPeriod.dataset.end;
+    form.elements.room.value = editPeriod.dataset.room;
+    form.querySelector('[data-timetable-submit]').textContent = 'Save changes';
+    form.querySelector('[data-cancel-timetable-edit]').hidden = false;
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const cancelTimetableEdit = event.target.closest('[data-cancel-timetable-edit]');
+  if (cancelTimetableEdit) { const form = cancelTimetableEdit.closest('form'); form.reset(); delete form.dataset.editId; form.querySelector('[data-timetable-submit]').textContent = 'Add period'; cancelTimetableEdit.hidden = true; return; }
+  const editExam = event.target.closest('[data-edit-exam]');
+  if (editExam) {
+    const id = editExam.dataset.editExam;
+    try { const resultData = await requestStudentApi(`/api/section-management/examinations/${id}/results${sectionScopeQuery()}`); const exam = activeSectionWorkspace.examinations.find(item => item._id === id); if (exam) exam.results = resultData.results; renderSectionExams(activeSectionWorkspace, sectionManagementView.querySelector('[data-section-panel]'), id); }
+    catch (error) { showAppToast(error.message || 'Could not load exam results.'); }
+    return;
+  }
+  const publish = event.target.closest('[data-publish-exam]');
+  if (publish) { try { await requestStudentApi(`/api/section-management/examinations/${publish.dataset.publishExam}/publish${sectionScopeQuery()}`, { method: 'PATCH', body: JSON.stringify({ published: publish.dataset.published !== 'true' }) }); await refreshSectionWorkspace('exams'); } catch (error) { showAppToast(error.message); } }
+  const documentButton = event.target.closest('[data-section-document]');
+  if (documentButton) { try { const response = await fetch(`/api/section-management/items/${encodeURIComponent(documentButton.dataset.sectionDocument)}/document${sectionScopeQuery()}`, { headers: { Authorization: `Bearer ${sessionStorage.getItem('authToken') || ''}` } }); if (!response.ok) throw new Error('Could not open this section document.'); const blob = await response.blob(); const url = URL.createObjectURL(blob); const opened = window.open(url, '_blank', 'noopener'); if (!opened) showAppToast('Allow pop-ups to view this document.'); setTimeout(() => URL.revokeObjectURL(url), 60000); } catch (error) { showAppToast(error.message); } return; }
+  if (event.target.closest('[data-load-section-report]')) { const days = sectionManagementView.querySelector('[data-report-days]')?.value || '30'; try { const report = await requestStudentApi(`/api/section-management/reports${sectionScopeQuery({ days })}`); renderSectionReports(sectionManagementView.querySelector('[data-section-panel]'), report); } catch (error) { showAppToast(error.message); } return; }
+  if (event.target.closest('[data-export-section-report]')) { exportSectionReport(sectionManagementView.querySelector('[data-section-panel]')); return; }
+  if (event.target.closest('[data-print-section-report]')) { printSectionReport(sectionManagementView.querySelector('[data-section-panel]')); return; }
+  if (event.target.closest('[data-refresh-section-activity]')) { try { const { events } = await requestStudentApi(`/api/section-management/activity${sectionScopeQuery()}`); renderSectionActivity(sectionManagementView.querySelector('[data-section-panel]'), events); } catch (error) { showAppToast(error.message); } }
+}
+
+async function handleSectionWorkspaceSubmit(event) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  const message = form.querySelector('[data-section-form-message]');
+  const showError = error => { if (message) message.textContent = error.message || 'Could not save changes.'; else showAppToast(error.message); };
+  if (form.matches('[data-section-lunch-form]')) {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      const result = await requestStudentApi('/api/campus-settings/lunch', { method: 'PATCH', body: JSON.stringify(values) });
+      campusSettingsCache = { ...campusSettingsCache, ...result.settings };
+      try { localStorage.setItem('campus_settings_cache', JSON.stringify(campusSettingsCache)); }
+      catch (error) { console.warn('Campus lunch time could not be cached locally:', error); }
+      renderSectionTimetable(activeSectionWorkspace, sectionManagementView.querySelector('[data-section-panel]'));
+      showAppToast(result.message);
+    } catch (error) { showError(error); }
+    finally { if (submit.isConnected) submit.disabled = false; }
+    return;
+  }
+  if (form.matches('[data-section-teacher-form]')) {
+    event.preventDefault(); const values = new FormData(form);
+    try { const teacherId = values.get('teacherId'); const current = activeSectionWorkspace.teachers.find(item => String(item.teacherId) === String(teacherId)); await requestStudentApi('/api/teacher-assignments', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, teacherId, subjects: current?.subjects || [], isClassTeacher: values.has('isClassTeacher') }) }); await refreshSectionWorkspace('teachers'); }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-section-subject-form]')) {
+    event.preventDefault(); const values = Object.fromEntries(new FormData(form));
+    const subjectId = values.subjectId;
+    delete values.subjectId;
+    try {
+      if (subjectId) await requestStudentApi(`/api/section-management/subjects/${encodeURIComponent(subjectId)}${sectionScopeQuery()}`, { method: 'PATCH', body: JSON.stringify({ name: values.name, teacherId: values.teacherId }) });
+      else await requestStudentApi('/api/section-management/subjects', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, ...values }) });
+      await refreshSectionWorkspace('subjects');
+    }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-section-timetable-form]')) {
+    event.preventDefault(); const values = Object.fromEntries(new FormData(form));
+    const editId = form.dataset.editId;
+    try {
+      if (editId) await requestStudentApi(`/api/section-management/timetable/${encodeURIComponent(editId)}${sectionScopeQuery()}`, { method: 'PATCH', body: JSON.stringify({ ...values, period: Number(values.period) }) });
+      else await requestStudentApi('/api/section-management/timetable', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, ...values, period: Number(values.period) }) });
+      await refreshSectionWorkspace('timetable');
+    }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-section-exam-form]')) {
+    event.preventDefault(); const values = new FormData(form); const selected = values.getAll('examSubject');
+    const subjects = selected.map(code => ({ code, maxMarks: Number(values.get(`max-${code}`)), passingMarks: Number(values.get(`pass-${code}`)) }));
+    try { await requestStudentApi('/api/section-management/examinations', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, title: values.get('title'), examDate: values.get('examDate'), subjects }) }); await refreshSectionWorkspace('exams'); }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-exam-results-form]')) {
+    event.preventDefault(); const values = new FormData(form); const examination = activeSectionWorkspace.examinations.find(item => item._id === form.dataset.examId);
+    const results = activeSectionWorkspace.students.map(student => ({ studentId: student.id, scores: examination.subjects.map(subject => ({ code: subject.code, marks: Number(values.get(`${student.id}:${subject.code}`)) })) }));
+    try {
+      const examId = form.dataset.examId;
+      await requestStudentApi(`/api/section-management/examinations/${examId}/results${sectionScopeQuery()}`, { method: 'PUT', body: JSON.stringify({ results }) });
+      await refreshSectionWorkspace('exams');
+      const saved = await requestStudentApi(`/api/section-management/examinations/${examId}/results${sectionScopeQuery()}`);
+      const selectedExam = activeSectionWorkspace.examinations.find(item => item._id === examId);
+      if (selectedExam) selectedExam.results = saved.results;
+      renderSectionExams(activeSectionWorkspace, sectionManagementView.querySelector('[data-section-panel]'), examId);
+      showAppToast('Marks saved. Totals and percentages are now shown.');
+    }
+    catch (error) { showError(error); }
+    return;
+  }
+  if (form.matches('[data-section-assignment-form]') || form.matches('[data-section-announcement-form]')) {
+    event.preventDefault(); const values = Object.fromEntries(new FormData(form)); const type = form.matches('[data-section-assignment-form]') ? 'assignment' : 'announcement';
+    try { await requestStudentApi('/api/section-management/work', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, ...values, type }) }); await refreshSectionWorkspace(type === 'assignment' ? 'assignments' : 'announcements'); }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-section-document-form]')) {
+    event.preventDefault(); const file = form.elements.file.files[0];
+    if (!file || file.size > 1_048_576 || !['application/pdf','image/png','image/jpeg','image/webp'].includes(file.type)) { showError(new Error('Choose a supported PDF or image up to 1 MB.')); return; }
+    try { const documentData = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '')); reader.onerror = () => reject(new Error('Could not read the selected file.')); reader.readAsDataURL(file); }); const values = Object.fromEntries(new FormData(form)); delete values.file; await requestStudentApi('/api/section-management/work', { method: 'POST', body: JSON.stringify({ ...activeSectionContext, ...values, type: 'document', documentName: file.name, documentType: file.type, documentData }) }); await refreshSectionWorkspace('documents'); }
+    catch (error) { showError(error); } return;
+  }
+  if (form.matches('[data-submission-feedback]')) {
+    event.preventDefault(); const values = Object.fromEntries(new FormData(form));
+    try { await requestStudentApi(`/api/section-management/assignments/${form.dataset.workId}/submissions/${form.dataset.submissionId}${sectionScopeQuery()}`, { method: 'PATCH', body: JSON.stringify(values) }); await refreshSectionWorkspace('assignments'); }
+    catch (error) { showError(error); }
+  }
+}
+
+function exportSectionReport(panel) {
+  try {
+    const report = JSON.parse(panel?.dataset.report || 'null');
+    if (!report) throw new Error('Generate a report before exporting it.');
+    const rows = [['Student ID','Name','Email','Gender','Attendance rate','Present','Absent','Unmarked','Late','Assignment completion','Exam average']];
+    for (const student of report.students) rows.push([student.studentId,student.name,student.email,student.gender,student.attendanceRate ?? '',student.attendance.present,student.attendance.absent,student.attendance.unmarked,student.attendance.late,student.assignmentCompletion ?? '',student.examAverage ?? '']);
+    const csv = rows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a'); link.href = url; link.download = `${report.course.replace(/\W+/g,'-')}-section-${report.section}-report.csv`; link.click(); URL.revokeObjectURL(url);
+  } catch (error) { showAppToast(error.message); }
+}
+
+function printSectionReport(panel) {
+  const report = panel?.dataset.report;
+  if (!report) return;
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) { showAppToast('Allow pop-ups to print or save the report as PDF.'); return; }
+  printWindow.opener = null;
+  const title = `Section report · ${activeSectionContext.course} · Section ${activeSectionContext.section}`;
+  const content = panel.innerHTML;
+  printWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(title)}</title><meta charset="utf-8"><style>body{font:14px Arial,sans-serif;color:#263447;margin:28px}h2{margin:0 0 8px}button,select{display:none!important}.section-stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}.section-stat-grid article{padding:12px;border:1px solid #ccd5df;border-radius:8px}.section-stat-grid span,.section-stat-grid strong{display:block}.section-stat-grid strong{font-size:22px;margin-top:6px}.section-roster-table{width:100%;border-collapse:collapse;margin-top:14px}.section-roster-table th,.section-roster-table td{border:1px solid #ccd5df;padding:8px;text-align:left}.section-roster-table small{display:block;color:#64748b}@media print{body{margin:12mm}}</style></head><body><h1>${escapeHtml(title)}</h1><p>Generated ${new Date().toLocaleString()}</p>${content}</body></html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.setTimeout(() => { printWindow.print(); printWindow.close(); }, 250);
 }
 
 window.addEventListener('popstate', event => {
@@ -1747,12 +2594,39 @@ function downloadClassReport(type) {
   const students = user.role === 'student' ? classStudents.filter(student => isStudentProfileForUser(student, user)) : classStudents;
   const ownsStudent = id => user.role !== 'student' || String(students[0]?.id) === String(id);
   if (type === 'roster') { headers = ['Student ID','Student name','Email','Class','Father','Father phone','Mother','Mother phone']; records = students.map(item => [item.id,item.full_name,item.email,item.class,item.father_name,item.father_phone,item.mother_name,item.mother_phone]); }
-  if (type === 'attendance') { headers = ['Date','Time','Student ID','Student name','Status']; records = loadAttendance().filter(record => record.className === cls).flatMap(record => (record.students || []).filter(item => ownsStudent(item.studentId)).map(item => [record.date,record.time,item.studentId,item.studentName,item.status])); }
+  if (type === 'attendance') {
+    headers = ['Student ID','Student name','Section','Total classes','Classes attended','Classes absent','Attendance percentage'];
+    const attendanceRecords = loadAttendance().filter(record => record.className === cls);
+    records = students.map(student => {
+      const entries = attendanceRecords.map(record => (record.students || []).find(item => String(item.studentId) === String(student.id))).filter(Boolean);
+      const attended = entries.filter(item => item.status === 'Present').length;
+      const absent = entries.filter(item => item.status === 'Absent').length;
+      const total = entries.filter(item => item.status === 'Present' || item.status === 'Absent').length;
+      return [student.id,student.full_name,student.section || 'A',total,attended,absent,total ? `${((attended / total) * 100).toFixed(1)}%` : '0.0%'];
+    });
+  }
   if (type === 'marks') {
-    headers = ['Student ID','Student name','Subject','Marks record'];
     const marks = loadMarks();
-    records = Object.entries(marks).filter(([key]) => key.startsWith(`${cls}_`)).flatMap(([key,record]) => Object.entries(record.studentScores || {}).filter(([id]) => ownsStudent(id)).map(([id,score]) => [id,students.find(student => String(student.id) === String(id))?.full_name || '',key.slice(cls.length + 1),JSON.stringify(score)]));
-    records.push(...readClassData('school_assessment_scores').filter(item => item.classId === cls && ownsStudent(item.studentId)).map(item => [item.studentId,item.studentName,item.assessmentTitle,`${item.score}`]));
+    const markEntries = Object.entries(marks).filter(([key]) => parseMarksStorageKey(key).classId === cls);
+    const maxUnits = Math.max(1, ...markEntries.map(([,record]) => Math.max(0, Number(record.config?.unitCount) || 0, (record.studentScores && Object.values(record.studentScores).reduce((max, score) => Math.max(max, (score.units || []).length), 0)) || 0)));
+    const maxTerminals = Math.max(1, ...markEntries.map(([,record]) => Math.max(0, Number(record.config?.terminalCount) || 0, (record.studentScores && Object.values(record.studentScores).reduce((max, score) => Math.max(max, (score.terminals || []).length), 0)) || 0)));
+    headers = ['Student ID','Student name','Section','Subject',...Array.from({ length: maxUnits }, (_, index) => `Unit ${index + 1}`),...Array.from({ length: maxTerminals }, (_, index) => `Terminal ${index + 1}`),'Final exam','Total scored','Total max','Percentage'];
+    records = markEntries.flatMap(([key,record]) => {
+      const { section, subject } = parseMarksStorageKey(key);
+      const max = record.config?.maxMarks || {};
+      const unitMax = Number(max.unit) || 20;
+      const terminalMax = Number(max.terminal) || 80;
+      const finalMax = Number(max.finalExam) || 100;
+      return Object.entries(record.studentScores || {}).filter(([id]) => ownsStudent(id)).map(([id,score]) => {
+        const units = Array.from({ length: maxUnits }, (_, index) => score.units?.[index] ?? '');
+        const terminals = Array.from({ length: maxTerminals }, (_, index) => score.terminals?.[index] ?? '');
+        const finalExam = score.finalExam ?? '';
+        const scored = [...units,...terminals,finalExam].filter(value => value !== '').reduce((sum, value) => sum + (Number(value) || 0), 0);
+        const totalMax = (unitMax * maxUnits) + (terminalMax * maxTerminals) + finalMax;
+        return [id,students.find(student => String(student.id) === String(id))?.full_name || '',students.find(student => String(student.id) === String(id))?.section || section,subject,...units,...terminals,finalExam,scored.toFixed(1).replace(/\.0$/, ''),totalMax.toFixed(1).replace(/\.0$/, ''),`${totalMax ? ((scored / totalMax) * 100).toFixed(1) : '0.0'}%`];
+      });
+    });
+    records.push(...readClassData('school_assessment_scores').filter(item => item.classId === cls && ownsStudent(item.studentId)).map(item => [item.studentId,item.studentName,'',item.assessmentTitle,...Array(maxUnits).fill(''),...Array(maxTerminals).fill(''),item.score,'','','']));
   }
   if (type === 'fees') { headers = ['Student ID','Student name','Fee','Amount due','Amount paid','Balance','Due date','Receipt ID','Payment date']; records = readClassData('school_class_fees').filter(item => item.classId === cls && ownsStudent(item.studentId)).map(item => [item.studentId,item.studentName,item.label,item.amountDue,item.amountPaid,Math.max(0,Number(item.amountDue)-Number(item.amountPaid)),item.dueDate,item.receiptNo || '',item.paidAt || '']); }
   if (type === 'assignments') { headers = ['Title','Subject','Due date','Instructions','Completed submissions']; records = readClassData('school_assignments').filter(item => item.classId === cls).map(item => [item.title,item.subject,item.dueDate,item.description,Object.keys(item.submissions || {}).length]); }
@@ -1773,6 +2647,19 @@ function safeClassUrl(value) {
 function renderWelcomeDashboard(students = loadAllStudents()) {
   const user = getPortalUser() || { name: 'Guest', role: 'student' };
   const role = user.role || 'student';
+  const leaveNav = document.querySelector('[data-sidebar-module="leave-applications"]');
+  if (leaveNav) leaveNav.hidden = !['admin', 'teacher'].includes(role);
+  document.querySelectorAll('[data-sidebar-module="school-management"], [data-sidebar-module="support"]').forEach(item => { item.hidden = role !== 'admin'; });
+  const teacherAssignmentsNav = document.querySelector('[data-sidebar-module="teacher-assignments"]');
+  if (teacherAssignmentsNav) teacherAssignmentsNav.hidden = role !== 'admin';
+  const correctionsNav = document.querySelector('[data-sidebar-module="correction-requests"]');
+  if (correctionsNav) correctionsNav.hidden = role !== 'admin';
+  const auditLogsNav = document.querySelector('[data-sidebar-module="audit-logs"]');
+  if (auditLogsNav) auditLogsNav.hidden = role !== 'admin';
+  const studentSupportNav = document.querySelector('[data-sidebar-module="student-support"]');
+  if (studentSupportNav) studentSupportNav.hidden = !['admin', 'teacher'].includes(role);
+  const recoveryNav = document.querySelector('[data-sidebar-module="recovery"]');
+  if (recoveryNav) recoveryNav.hidden = role !== 'admin';
   const fullName = String(user.name || '').trim();
   const firstName = (fullName || user.email || '').trim().split(/\s+/)[0];
   const roleNames = { student: 'Student Portal', teacher: 'Teacher Portal', admin: 'Admin Portal' };
@@ -1786,7 +2673,8 @@ function renderWelcomeDashboard(students = loadAllStudents()) {
       ['▣', 'Student records', 'Enroll, update and review student profiles.', 'Administration'],
       ['✓', 'Attendance oversight', 'Review attendance activity and class history.', 'Administration'],
       ['✎', 'Academic setup', 'Manage subjects, marks and classroom work.', 'Administration'],
-      ['◷', 'Class operations', 'Publish announcements and maintain timetables.', 'Administration']
+      ['◷', 'Class operations', 'Publish announcements and maintain timetables.', 'Administration'],
+      ['◈', 'Data security', 'Review access controls and audit events.', 'Protection']
     ],
     teacher: [
       ['✓', 'Attendance', 'Record attendance and review class sessions.', 'Teaching'],
@@ -1813,6 +2701,10 @@ function renderWelcomeDashboard(students = loadAllStudents()) {
   const dashboardSectionTitle = document.querySelector('#dashboardHome .dashboard-section-head h2');
   const dashboardSectionDescription = document.querySelector('#dashboardHome .dashboard-section-head p');
   const sidebarHint = document.querySelector('.sidebar-hint');
+  const securityDashboard = document.getElementById('adminSecurityDashboard');
+  if (securityDashboard) securityDashboard.hidden = role !== 'admin';
+  const progressReportsGrid = document.getElementById('progressReportsGrid');
+  if (progressReportsGrid) progressReportsGrid.hidden = role === 'admin';
   if (kicker) kicker.textContent = roleNames[role] || 'Campus Portal';
   if (title) {
     title.textContent = role === 'admin'
@@ -1826,7 +2718,7 @@ function renderWelcomeDashboard(students = loadAllStudents()) {
       const institution = campusName && campusName !== 'Students Record'
         ? `${campusName}'s`
         : schoolName ? `${schoolName}'s` : 'your college’s';
-      message.textContent = `Welcome to ${institution} Student Record Portal. Manage students, attendance, classes, and academic records all in one place.`;
+      message.textContent = `Welcome to ${institution} Student Record Portal. Manage campus records and review access controls and audit activity from one secure workspace.`;
     } else {
       message.textContent = roleMessages[role] || roleMessages.student;
     }
@@ -1869,6 +2761,54 @@ function renderWelcomeDashboard(students = loadAllStudents()) {
         ];
     stats.innerHTML = cards.map(([label, value, note]) => `<article class="dashboard-stat"><span>${label}</span><strong>${value}</strong><small>${note}</small></article>`).join('');
     renderAdminDashboardWidgets(role);
+    if (role === 'admin') void renderAdminSecurityDashboard();
+  }
+}
+
+async function renderAdminSecurityDashboard() {
+  const activity = document.getElementById('securityActivityList');
+  const controls = document.getElementById('securityControlsList');
+  if (!activity || !controls || getPortalUser()?.role !== 'admin') return;
+  const statusBadge = document.getElementById('securityDashboardStatus');
+  try {
+    const data = await requestStudentApi('/api/security/overview');
+    const metrics = data.metrics || {};
+    document.getElementById('securityEvents24h').textContent = String(metrics.totalEvents ?? 0);
+    document.getElementById('securityFailedSignIns').textContent = String(metrics.failedSignIns ?? 0);
+    document.getElementById('securitySuccessfulSignIns').textContent = String(metrics.successfulSignIns ?? 0);
+    document.getElementById('securityUserCount').textContent = String(metrics.users ?? 0);
+    const hasIssue = (data.controls || []).some(item => /unavailable|needs configuration/i.test(item.status));
+    statusBadge.textContent = hasIssue ? 'Review required' : 'Controls active';
+    statusBadge.classList.toggle('has-warning', hasIssue);
+    statusBadge.classList.toggle('is-secure', !hasIssue);
+    controls.innerHTML = (data.controls || []).map(item => {
+      const issue = /unavailable|needs configuration/i.test(item.status);
+      return `<div class="security-control-row"><span class="security-control-indicator ${issue ? 'is-warning' : ''}">${issue ? '!' : '✓'}</span><div><strong>${adminEscapeHtml(item.name)}</strong><small>${adminEscapeHtml(item.status)}</small></div></div>`;
+    }).join('');
+    const actionLabels = {
+      'auth.login': 'Sign-in attempt',
+      'auth.password-change': 'Password changed',
+      'student.create': 'Student profile created',
+      'student.update': 'Student profile updated',
+      'student.delete': 'Student profile deleted',
+      'leave.submit': 'Leave application submitted',
+      'leave.approved': 'Leave application accepted',
+      'leave.rejected': 'Leave application declined',
+    };
+    const events = data.recentEvents || [];
+    activity.innerHTML = events.length ? events.map(event => {
+      const failed = event.outcome === 'failure';
+      const action = actionLabels[event.action] || event.action;
+      const date = event.createdAt ? new Date(event.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Time unavailable';
+      return `<article class="security-activity-item"><span class="security-activity-dot ${failed ? 'is-warning' : ''}">${failed ? '!' : '✓'}</span><div><strong>${adminEscapeHtml(action)}</strong><small>${adminEscapeHtml(event.details || event.actorRole || 'System event')}</small></div><time>${adminEscapeHtml(date)}</time></article>`;
+    }).join('') : '<div class="security-empty-state"><span>◈</span><strong>No audit events recorded yet</strong><p>Sign-ins and student or leave changes will appear here.</p></div>';
+    const updated = document.getElementById('securityLastUpdated');
+    if (updated) updated.textContent = `Updated ${new Date(data.generatedAt || Date.now()).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (error) {
+    statusBadge.textContent = 'Overview unavailable';
+    statusBadge.classList.add('has-warning');
+    controls.innerHTML = `<p class="security-load-error">${adminEscapeHtml(error.message || 'Security overview could not be loaded.')}</p>`;
+    activity.innerHTML = '<div class="security-empty-state"><p>Audit activity is temporarily unavailable.</p></div>';
   }
 }
 
@@ -1914,6 +2854,28 @@ function renderAdminDashboardWidgets(role) {
   alerts.innerHTML = reminders.slice(0, 3).map(([type, title, detail]) => `<div class="admin-alert-row ${type}"><span>${type === 'warning' ? '!' : type === 'success' ? '✓' : 'i'}</span><div><strong>${title}</strong><small>${detail}</small></div></div>`).join('');
 }
 
+async function populateAssignmentSections(classId) {
+  const select = classDashboard?.querySelector('[data-assignment-section]');
+  if (!select) return;
+  const selected = select.value;
+  try {
+    const { sections = [] } = await requestStudentApi(`/api/students/sections?course=${encodeURIComponent(classes.find(item => item.id === classId)?.label || '')}`);
+    if (classDashboard.dataset.currentClass !== classId || !select.isConnected) return;
+    select.innerHTML = `<option value="">All sections</option>${sections.map(item => `<option value="${escapeClassText(item.section)}">${escapeClassText(item.section)}</option>`).join('')}`;
+    if (sections.some(item => item.section === selected)) select.value = selected;
+  } catch (error) {
+    showAppToast(error.message || 'Could not load active sections for assignments.');
+  }
+}
+
+function renderLegacyAssignmentPhotoLinks(assignmentId, items) {
+  const submissions = [...new Map(items
+    .filter(item => item?.attachmentName && item.studentId)
+    .map(item => [String(item.studentId), item])).values()];
+  if (!submissions.length) return '';
+  return submissions.map(item => `<button class="feature-small-btn" type="button" data-legacy-assignment-photo="${escapeClassText(assignmentId)}" data-student-id="${escapeClassText(item.studentId)}">View ${escapeClassText(item.studentId)} photo</button>`).join('');
+}
+
 function showClassDashboard(classId) {
   const cls = classes.find(item => item.id === classId);
   if (!cls || !dashboardHome || !classDashboard) return;
@@ -1931,7 +2893,14 @@ function showClassDashboard(classId) {
       .sort((a, b) => String(a.full_name).localeCompare(String(b.full_name)))
     : [];
   const attendance = loadAttendance().filter(record => record.className === cls.id && (role !== 'student' || (record.students || []).some(entry => String(entry.studentId) === String(students[0]?.id))));
-  const subjects = loadSubjects()[cls.id] || [];
+  const allSubjects = loadSubjects();
+  const studentSection = students[0]?.section || 'A';
+  const selectedSection = activeSectionContext?.classId === cls.id ? activeSectionContext.section : '';
+  const subjects = role === 'student'
+    ? allSubjects[`${cls.id}::${studentSection}`] || allSubjects[cls.id] || []
+    : selectedSection
+      ? allSubjects[`${cls.id}::${selectedSection}`] || allSubjects[cls.id] || []
+      : [...new Set(Object.entries(allSubjects).filter(([key]) => key.startsWith(`${cls.id}::`)).flatMap(([, items]) => items || []))];
   const assignments = readClassData('school_assignments').filter(item => item.classId === cls.id);
   const notices = readClassData('school_class_notices').filter(item => item.classId === cls.id);
   const timetable = readClassData('school_timetable').filter(item => item.classId === cls.id);
@@ -1939,7 +2908,7 @@ function showClassDashboard(classId) {
   const studentEmail = (user.email || user.studentId || '').toLowerCase();
   const myAssignments = assignments.filter(item => item.submissions?.[studentEmail]?.status !== 'complete');
   const studentMarks = role === 'student' && students[0] ? subjects.map(subject => {
-    const record = loadMarks()[`${cls.id}_${subject}`];
+    const record = getScopedMarksRecord(loadMarks(), cls.id, studentSection, subject);
     const scores = record?.studentScores?.[students[0].id];
     if (!scores) return '';
     const units = (scores.units || []).map(Number);
@@ -1977,6 +2946,7 @@ function showClassDashboard(classId) {
     ...[['progressSection','Student progress','Attendance, marks, and task completion'],['assessmentsSection','Assessments & exams','Schedule assessments and enter scores'],['feesSection','Fees & payments','View class payment records'],['resourcesSection','Learning materials','Share class resources and links'],['behaviourSection','Achievements & follow-up','Record milestones and follow-up'],['parentContactSection','Parent communication','Guardian contacts and communication log'],['classCalendarSection','Class calendar','Events, exams, and due dates'],['reportsSection','Class reports','Download class summaries']].map(([id,title,desc]) => [`open:${id}`,title,desc])
   ] : [
     ['roster', 'My student profile', 'View your linked student record'],
+    ['open:leaveApplicationSection', 'Leave application', 'Submit a leave request with supporting proof'],
     ['open:courseSection', 'My course', 'View your class and subjects'],
     ['attendance-records', 'My attendance', 'Review your attendance history'],
     ['open:classmatesSection', 'Classmates', 'See the names of students in your class'],
@@ -1991,7 +2961,7 @@ function showClassDashboard(classId) {
     subjects: '▦', 'open:assignmentSection': '✎', 'open:announcementSection': '◉',
     'open:timetableSection': '◷', 'open:resultsSection': '▧', 'left-students': '↶', 'open:progressSection': '◉',
     'open:assessmentsSection': '✎', 'open:feesSection': '₹', 'open:resourcesSection': '▣',
-    'open:behaviourSection': '★', 'open:parentContactSection': '♧', 'open:classCalendarSection': '▦', 'open:reportsSection': '▤', 'open:classmatesSection': '♧', 'open:courseSection': '▣'
+    'open:behaviourSection': '★', 'open:parentContactSection': '♧', 'open:classCalendarSection': '▦', 'open:reportsSection': '▤', 'open:classmatesSection': '♧', 'open:courseSection': '▣', 'open:leaveApplicationSection': '▤'
   };
   const classActionsHtml = classActions.map(([action, title, detail], index) => {
     const symbol = actionSymbols[action] || '◆';
@@ -2016,8 +2986,9 @@ function showClassDashboard(classId) {
       <section class="dashboard-panel class-toolbox"><div class="dashboard-section-head"><div><span class="section-eyebrow">${role === 'admin' ? 'ADMINISTRATION' : role === 'teacher' ? 'TEACHING TOOLS' : 'STUDENT MODULES'}</span><h3>${role === 'student' ? 'My class modules' : 'What would you like to do?'}</h3><p>${role === 'admin' ? 'Manage campus records and class activity.' : role === 'teacher' ? 'Run class activities and support student learning.' : 'Open your learning tools and personal records.'}</p></div></div><div class="class-action-grid">${classActionsHtml}</div></section>
     </div>
     <section class="dashboard-panel class-roster-panel" id="classRosterPanel">
-      <div class="dashboard-section-head"><div><span class="section-eyebrow">PEOPLE</span><h3>Student directory</h3><p>${students.length} ${students.length === 1 ? 'student' : 'students'} enrolled in ${cls.label}.</p></div>${role === 'admin' ? '<button class="feature-add" type="button" data-class-action="add-student">＋ Add student</button>' : ''}</div>
-      ${students.length ? `<div class="roster-table-wrap"><table class="roster-table"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Class</th>${role === 'admin' ? '<th>Actions</th>' : ''}</tr></thead><tbody>${students.map(student => `<tr><td><span class="roster-avatar">${escapeClassText((student.full_name || 'S').trim().slice(0,1).toUpperCase())}</span><strong>${escapeClassText(student.full_name || 'Unnamed student')}</strong></td><td>${escapeClassText(student.id || '—')}</td><td>${escapeClassText(student.email || '—')}</td><td><span class="roster-class-tag">${escapeClassText(cls.label)}</span></td>${role === 'admin' ? `<td class="roster-actions"><button class="roster-edit" type="button" data-edit-student="${escapeClassText(student.id)}"><span aria-hidden="true">✎</span> Edit</button><button class="roster-delete" type="button" data-delete-student="${escapeClassText(student.id)}"><span aria-hidden="true">⌫</span> Delete</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="roster-empty"><span>＋</span><div><strong>No student profiles in this class yet</strong><small>Add the first profile to start taking attendance and entering marks.</small></div></div>'}
+      ${role === 'admin'
+        ? `<div class="dashboard-section-head"><div><span class="section-eyebrow">PEOPLE</span><h3>Student records</h3><p>Choose a section to review, add, edit, or archive student profiles.</p></div><button class="feature-add" type="button" data-class-action="roster">Open sections →</button></div>`
+        : `<div class="dashboard-section-head"><div><span class="section-eyebrow">PEOPLE</span><h3>Student directory</h3><p>${students.length} ${students.length === 1 ? 'student' : 'students'} enrolled in ${cls.label}.</p></div></div>${students.length ? `<div class="roster-table-wrap"><table class="roster-table"><thead><tr><th>Student</th><th>Student ID</th><th>Email</th><th>Class</th></tr></thead><tbody>${students.map(student => `<tr><td><span class="roster-avatar">${escapeClassText((student.full_name || 'S').trim().slice(0,1).toUpperCase())}</span><strong>${escapeClassText(student.full_name || 'Unnamed student')}</strong></td><td>${escapeClassText(student.id || '—')}</td><td>${escapeClassText(student.email || '—')}</td><td><span class="roster-class-tag">${escapeClassText(cls.label)}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="roster-empty"><span>＋</span><div><strong>No student profiles in this class yet</strong></div></div>'}`}
     </section>
     <div class="class-features-grid">
       <section class="dashboard-panel feature-panel" id="assignmentSection">
@@ -2025,9 +2996,9 @@ function showClassDashboard(classId) {
         ${assignments.length ? `<div class="feature-list">${assignments.sort((a,b)=>(a.dueDate||'').localeCompare(b.dueDate||'')).map(item => {
           const status = item.submissions?.[studentEmail]?.status;
           const isComplete = role === 'student' && status === 'complete';
-          return `<article class="feature-row"><div class="feature-row-main"><span class="feature-tag">${escapeClassText(item.subject || 'General')}</span><h4>${escapeClassText(item.title)}</h4><p>${escapeClassText(item.description || 'No extra instructions.')}</p><small>Due ${escapeClassText(item.dueDate || 'No due date')} · Posted ${escapeClassText(item.createdAt || '')}</small></div><div class="feature-row-actions">${role === 'student' ? `<span class="feature-status ${isComplete ? 'complete' : ''}">${isComplete ? 'Completed' : 'To do'}</span>${!isComplete ? `<button class="feature-small-btn" type="button" data-complete-assignment="${escapeClassText(item.id)}">Mark complete</button>` : ''}` : `<span class="feature-status">${Object.keys(item.submissions || {}).length} completed</span>`}${canManage && (role === 'admin' || item.createdByEmail === studentEmail) ? `<button class="feature-delete" type="button" aria-label="Delete assignment" data-delete-assignment="${escapeClassText(item.id)}">Delete</button>` : ''}</div></article>`;
+          return `<article class="feature-row"><div class="feature-row-main"><span class="feature-tag">${escapeClassText(item.subject || 'General')}</span><h4>${escapeClassText(item.title)}</h4><p>${escapeClassText(item.description || 'No extra instructions.')}</p><small>${item.section ? `Section ${escapeClassText(item.section)} · ` : 'All sections · '}Due ${escapeClassText(item.dueDate || 'No due date')} · Posted ${escapeClassText(item.createdAt || '')}</small>${canManage ? `<div class="legacy-submission-photos" data-submission-list="${escapeClassText(item.id)}">${renderLegacyAssignmentPhotoLinks(item.id, Object.values(item.submissions || {}))}<button class="feature-small-btn" type="button" data-load-assignment-submissions="${escapeClassText(item.id)}">Review submitted photos</button></div>` : ''}</div><div class="feature-row-actions">${role === 'student' ? `<span class="feature-status ${isComplete ? 'complete' : ''}">${isComplete ? 'Completed' : 'To do'}</span><label class="assignment-photo-picker">Assignment photo<input type="file" accept="image/png,image/jpeg,image/webp" data-assignment-photo="${escapeClassText(item.id)}"></label><button class="feature-small-btn" type="button" data-complete-assignment="${escapeClassText(item.id)}">${isComplete ? 'Replace photo' : 'Submit assignment'}</button>` : `<span class="feature-status">${Object.keys(item.submissions || {}).length} completed</span>`}${canManage && (role === 'admin' || item.createdByEmail === studentEmail) ? `<button class="feature-delete" type="button" aria-label="Delete assignment" data-delete-assignment="${escapeClassText(item.id)}">Delete</button>` : ''}</div></article>`;
         }).join('')}</div>` : '<div class="feature-empty">No assignments have been posted for this class yet.</div>'}
-        ${canManage ? `<form class="feature-form" id="assignmentForm" data-class-form="assignment" hidden><label>Assignment title<input name="title" required maxlength="100" placeholder="e.g. Chapter 3 worksheet"></label><label>Subject<select name="subject" required>${subjects.length ? subjects.map(subject => `<option>${escapeClassText(subject)}</option>`).join('') : '<option value="General">General</option>'}</select></label><label>Due date<div class="date-input-wrap"><input class="input dob-display date-picker-display" type="text" placeholder="DD/MM/YYYY" autocomplete="off" readonly required aria-haspopup="dialog" aria-expanded="false" /><input class="date-value" name="dueDate" type="hidden" /></div></label><label class="wide-field">Instructions<textarea name="description" rows="3" maxlength="1000" placeholder="What should students complete?"></textarea></label><div class="form-actions"><button class="btn primary" type="submit">Post assignment</button><button class="btn ghost" type="button" data-close-form="assignmentForm">Cancel</button></div></form>` : ''}
+        ${canManage ? `<form class="feature-form" id="assignmentForm" data-class-form="assignment" hidden><label>Assignment title<input name="title" required maxlength="100" placeholder="e.g. Chapter 3 worksheet"></label><label>Subject<select name="subject" required>${subjects.length ? subjects.map(subject => `<option>${escapeClassText(subject)}</option>`).join('') : '<option value="General">General</option>'}</select></label><label>Section<select name="section" data-assignment-section><option value="">All sections</option>${['A','B','C','D'].map(section => `<option value="${section}">${section}</option>`).join('')}</select></label><label>Due date<div class="date-input-wrap"><input class="input dob-display date-picker-display" type="text" placeholder="DD/MM/YYYY" autocomplete="off" readonly required aria-haspopup="dialog" aria-expanded="false" /><input class="date-value" name="dueDate" type="hidden" /></div></label><label class="wide-field">Instructions<textarea name="description" rows="3" maxlength="1000" placeholder="What should students complete?"></textarea></label><div class="form-actions"><button class="btn primary" type="submit">Post assignment</button><button class="btn ghost" type="button" data-close-form="assignmentForm">Cancel</button></div></form>` : ''}
       </section>
       <section class="dashboard-panel feature-panel" id="announcementSection">
         <div class="dashboard-section-head"><div><h3>Class announcements</h3><p>Updates shared with this class.</p></div>${canManage ? '<button class="feature-add" type="button" data-toggle-form="noticeForm">＋ Add notice</button>' : ''}</div>
@@ -2051,6 +3022,7 @@ function showClassDashboard(classId) {
   dashboardHome.hidden = true;
   if (allClassesView) allClassesView.hidden = true;
   classDashboard.hidden = false;
+  if (canManage) void populateAssignmentSections(cls.id);
   const moduleWorkspace = classDashboard.querySelector('.class-features-grid');
   if (moduleWorkspace) {
     moduleWorkspace.hidden = true;
@@ -2080,7 +3052,7 @@ function installStudentDashboardLayout({ user, cls, student, assignments, notice
   const attended = allAttendance.filter(record => record.status === 'Present').length;
   const attendanceRate = allAttendance.length ? Math.round(attended / allAttendance.length * 100) : 0;
   const markPercentages = subjects.flatMap(subject => {
-    const record = loadMarks()[`${cls.id}_${subject}`];
+    const record = getScopedMarksRecord(loadMarks(), cls.id, student.section || 'A', subject);
     const score = record?.studentScores?.[student.id];
     if (!score) return [];
     const config = record.config || { unitCount: (score.units || []).length, terminalCount: (score.terminals || []).length, maxMarks: { unit: 20, terminal: 80, finalExam: 100 } };
@@ -2153,7 +3125,7 @@ function installStudentDashboardLayout({ user, cls, student, assignments, notice
   const schoolRange = establishmentYear
     ? `Established ${escapeClassText(establishmentYear)} · Nursery → Class 12`
     : 'Nursery → Class 12';
-  nav.innerHTML = `<div class="student-nav-brand"><span class="student-nav-logo">${campusLogo}</span><span><strong>${escapeClassText(campus.name || 'Campus')}</strong><small>${schoolRange}</small></span></div><span class="student-nav-section-label">LEARNING</span><nav><button class="student-nav-link is-active" type="button" data-student-home><span>⌂</span>Dashboard</button><button class="student-nav-link" type="button" data-open-module="courseSection"><span>▣</span>My course</button><button class="student-nav-link" type="button" data-open-module="assignmentSection"><span>▤</span>Assignments</button><button class="student-nav-link" type="button" data-open-module="classmatesSection"><span>♧</span>Classmates</button><button class="student-nav-link" type="button" data-class-action="attendance-records"><span>◷</span>Attendance</button><button class="student-nav-link" type="button" data-open-module="resultsSection"><span>▧</span>Results</button><button class="student-nav-link" type="button" data-open-module="timetableSection"><span>▦</span>Timetable</button><button class="student-nav-link" type="button" data-open-module="announcementSection"><span>◉</span>Announcements</button><button class="student-nav-link" type="button" data-open-module="resourcesSection"><span>▣</span>Learning materials</button><button class="student-nav-link" type="button" data-open-module="feesSection"><span>₹</span>Payments</button><button class="student-nav-link" type="button" data-open-profile><span>◎</span>My profile</button></nav><div class="student-nav-help"><span>✦</span><strong>Need help?</strong><small>Contact your campus office for account or course support.</small></div>`;
+  nav.innerHTML = `<div class="student-nav-brand"><span class="student-nav-logo">${campusLogo}</span><span><strong>${escapeClassText(campus.name || 'Campus')}</strong><small>${schoolRange}</small></span></div><span class="student-nav-section-label">LEARNING</span><nav><button class="student-nav-link is-active" type="button" data-student-home><span>⌂</span>Dashboard</button><button class="student-nav-link" type="button" data-open-module="courseSection"><span>▣</span>My course</button><button class="student-nav-link" type="button" data-open-module="assignmentSection"><span>▤</span>Assignments</button><button class="student-nav-link" type="button" data-open-module="classmatesSection"><span>♧</span>Classmates</button><button class="student-nav-link" type="button" data-class-action="attendance-records"><span>◷</span>Attendance</button><button class="student-nav-link" type="button" data-open-module="resultsSection"><span>▧</span>Results</button><button class="student-nav-link" type="button" data-open-module="timetableSection"><span>▦</span>Timetable</button><button class="student-nav-link" type="button" data-open-module="announcementSection"><span>◉</span>Announcements</button><button class="student-nav-link" type="button" data-open-module="resourcesSection"><span>▣</span>Learning materials</button><button class="student-nav-link" type="button" data-open-module="feesSection"><span>₹</span>Payments</button><button class="student-nav-link" type="button" data-open-module="leaveApplicationSection"><span>▤</span>Leave application</button><button class="student-nav-link" type="button" data-open-profile><span>◎</span>My profile</button></nav><div class="student-nav-help"><span>✦</span><strong>Need help?</strong><small>Contact your campus office for account or course support.</small></div>`;
 
   const shortcuts = document.createElement('section');
   shortcuts.className = 'student-shortcut-grid';
@@ -2227,7 +3199,7 @@ function renderClassExtraModules(cls, role, students) {
     const attendanceRate = ownAttendance.length ? Math.round(present / ownAttendance.length * 100) : null;
     const assignmentItems = rows('school_assignments');
     const completed = assignmentItems.filter(item => item.submissions?.[String(student.email || student.id).toLowerCase()]?.status === 'complete').length;
-    const legacyMarks = Object.entries(loadMarks()).filter(([key]) => key.startsWith(`${cls.id}_`)).flatMap(([, record]) => {
+    const legacyMarks = Object.entries(loadMarks()).filter(([key]) => parseMarksStorageKey(key).classId === cls.id).flatMap(([, record]) => {
       const mark = record.studentScores?.[student.id];
       if (!mark) return [];
       const config = record.config || {};
@@ -2245,8 +3217,9 @@ function renderClassExtraModules(cls, role, students) {
   const progressModule = panel('progressSection', 'Student progress', 'A quick view of attendance, marks, and assignment completion.', `${progressRows || '<div class="feature-empty">No student profiles are available.</div>'}`);
 
   const reportModule = panel('reportsSection', 'Class reports', 'Download class summaries for records, attendance, marks, fees, or assignments.', `<div class="class-report-actions">${[['roster','Student directory'],['attendance','Attendance summary'],['marks','Marks sheet'],['fees','Fee ledger'],['assignments','Assignment tracker']].map(([type,label]) => `<button class="feature-add" type="button" data-download-report="${type}">Download ${label} CSV</button>`).join('')}</div><p class="settings-help">Reports contain records for ${escapeClassText(cls.label)} only. Student accounts can download their own class records.</p>`);
+  const leaveModule = isStudent ? panel('leaveApplicationSection', 'Leave applications', 'Submit a leave request with supporting proof and review your submissions.', `<form class="feature-form" id="leaveApplicationForm"><label>From<input name="fromDate" type="date" required></label><label>To<input name="toDate" type="date" required></label><label class="wide-field">Reason<textarea name="reason" rows="3" maxlength="1000" required placeholder="Explain why you need leave"></textarea></label><label class="wide-field">Proof (PDF, PNG, JPG, or WebP; max 1 MB)<input name="proof" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required></label><div class="form-actions"><button class="btn primary" type="submit">Submit leave application</button></div><p id="leaveApplicationStatus" role="status"></p></form><div id="myLeaveApplications" class="feature-list"><p>Loading your applications…</p></div>`) : '';
 
-  return `${progressModule}${assessmentModule}${feesModule}${resourcesModule}${behaviourModule}${role === 'student' ? '' : parentModule}${calendarModule}${reportModule}`;
+  return `${progressModule}${assessmentModule}${feesModule}${resourcesModule}${behaviourModule}${role === 'student' ? '' : parentModule}${calendarModule}${reportModule}${leaveModule}`;
 }
 
 function handleClassDashboardAction(action) {
@@ -2437,6 +3410,7 @@ function editStudent(id) {
   if (originalIdField) originalIdField.value = st.id;
 
   document.getElementById("studentId").value = st.id;
+  setStudentSectionValue(st.section || '');
   document.getElementById("field_name").value = st.full_name || '';
   document.getElementById("field_email").value = st.email || '';
   document.getElementById("field_gender").value = st.gender || 'Male';
@@ -2470,6 +3444,56 @@ function editStudent(id) {
   openFormModal(st.class);
 }
 
+function resetStudentFormFields(classId = '') {
+  const originalIdField = document.getElementById('originalStudentId');
+  if (originalIdField) originalIdField.value = '';
+  const studentIdInput = document.getElementById('studentId');
+  if (studentIdInput) studentIdInput.value = '';
+
+  studentForm?.reset();
+  if (fieldDob) fieldDob.value = '';
+  if (fieldDobDisplay) fieldDobDisplay.value = '';
+  closeDobCalendar();
+
+  if (studentPhotoData) studentPhotoData.value = '';
+  if (field_photo) field_photo.value = '';
+  if (photoPreview) photoPreview.src = '';
+  if (photoPreviewContainer) photoPreviewContainer.style.display = 'none';
+
+  if (field_class && classId) field_class.value = classId;
+  const sectionField = document.getElementById('field_section');
+  if (sectionField) setStudentSectionValue(activeSectionContext?.classId === classId ? activeSectionContext.section : '');
+  if (fieldCountry) fieldCountry.value = 'India';
+}
+
+function setStudentSectionValue(section) {
+  const sectionField = document.getElementById('field_section');
+  if (!sectionField) return;
+  if (section && ![...sectionField.options].some(option => option.value === section)) {
+    const option = document.createElement('option');
+    option.value = section;
+    option.textContent = `Section ${section}`;
+    sectionField.appendChild(option);
+  }
+  sectionField.value = section;
+}
+
+async function populateStudentSections(classId) {
+  const sectionField = document.getElementById('field_section');
+  const cls = classes.find(item => item.id === classId);
+  if (!sectionField || !cls) return;
+  const selected = sectionField.value;
+  const { sections } = await requestStudentApi(`/api/students/sections?course=${encodeURIComponent(cls.label)}`);
+  sectionField.innerHTML = '<option value="">Choose section</option>';
+  sections.forEach(item => {
+    const option = document.createElement('option');
+    option.value = item.section;
+    option.textContent = `Section ${item.section}`;
+    sectionField.appendChild(option);
+  });
+  sectionField.value = sections.some(item => item.section === selected) ? selected : '';
+}
+
 function openFormModal(classId) {
   if (getPortalUser()?.role !== 'admin') return;
   const cls = classes.find(item => item.id === classId);
@@ -2479,27 +3503,23 @@ function openFormModal(classId) {
   formMsg.textContent = '';
   field_class.value = classId;
 
-  const originalIdField = document.getElementById("originalStudentId");
+  const originalIdField = document.getElementById('originalStudentId');
   if (!originalIdField || !originalIdField.value) {
-    studentForm.reset();
-    fieldDob.value = '';
-    if (fieldDobDisplay) fieldDobDisplay.value = '';
-    closeDobCalendar();
-    field_class.value = classId;
-    if (fieldCountry) fieldCountry.value = 'India';
-    document.getElementById("formTitle").innerText = `Add Student — ${classId}`;
+    resetStudentFormFields(classId);
+    document.getElementById('formTitle').innerText = `Add Student — ${studentCourseLabel(classId)}`;
   }
+  populateStudentSections(classId).catch(error => showAppToast(error.message || 'Could not load class sections.'));
 
   setTimeout(() => {
-    document.getElementById('field_name').focus();
+    document.getElementById('field_name')?.focus();
   }, 200);
 }
 
 function closeForm() {
   formModal.classList.remove('show');
   formModal.setAttribute('aria-hidden', 'true');
+  resetStudentFormFields();
 }
-
 saveStudent.addEventListener('click', async () => {
   if (getPortalUser()?.role !== 'admin') return;
   const originalIdEl = document.getElementById('originalStudentId');
@@ -2507,6 +3527,7 @@ saveStudent.addEventListener('click', async () => {
   const isNewStudent = !originalId;
   const userEnteredId = document.getElementById('studentId').value.trim();
   const targetClass = document.getElementById('field_class').value;
+  const targetSection = document.getElementById('field_section').value;
 
   const assignedId = userEnteredId ? userEnteredId : generateStudentId(targetClass);
 
@@ -2528,9 +3549,15 @@ saveStudent.addEventListener('click', async () => {
     country: document.getElementById('field_country').value.trim(),
     notes: document.getElementById('field_notes').value.trim(),
     class: targetClass,
+    section: targetSection,
     created_at: new Date().toISOString()
   };
 
+  if (!payload.section) {
+    formMsg.textContent = 'Please choose a section (A to D).';
+    formMsg.classList.add('error');
+    return;
+  }
   if (!payload.full_name) {
     formMsg.textContent = 'Please enter full name';
     formMsg.classList.add('error');
@@ -2589,6 +3616,7 @@ saveStudent.addEventListener('click', async () => {
   setTimeout(() => {
     closeForm();
     renderCards(globalSearch.value);
+    if (activeSectionContext?.classId === payload.class) showSectionRoster(payload.class, payload.section);
     if (classModal.classList.contains('show')) renderClassStudents(payload.class, '');
     if (!classDashboard.hidden && classDashboard.dataset.currentClass === payload.class) showClassDashboard(payload.class);
     showMessageWindow(isNewStudent
@@ -2600,6 +3628,30 @@ saveStudent.addEventListener('click', async () => {
 
 
 // Attendance Management
+async function populateClassSectionSelect(select, classId, preferredSection = '') {
+  const course = classes.find(item => item.id === classId)?.label;
+  if (!select || !course) return;
+  const { sections } = await requestStudentApi(`/api/students/sections?course=${encodeURIComponent(course)}`);
+  select.innerHTML = '';
+  sections.forEach(item => {
+    const option = document.createElement('option');
+    option.value = item.section;
+    option.textContent = `Section ${item.section}`;
+    select.appendChild(option);
+  });
+  select.value = sections.some(item => item.section === preferredSection) ? preferredSection : (sections[0]?.section || '');
+}
+
+async function loadClassSectionRoster(classId, section) {
+  const course = classes.find(item => item.id === classId)?.label;
+  if (!course || !section) return [];
+  const { students } = await requestStudentApi(`/api/students?course=${encodeURIComponent(course)}&section=${encodeURIComponent(section)}`);
+  const roster = students.map(mongoStudentToRosterRecord);
+  const cached = loadAllStudents().filter(student => !(student.class === classId && student.section === section));
+  saveAllStudents([...cached, ...roster]);
+  return roster;
+}
+
 function renderAttendanceStudents(students, existingEntries = []) {
   attendanceStudentList.innerHTML = '';
   if (!students.length) {
@@ -2610,7 +3662,7 @@ function renderAttendanceStudents(students, existingEntries = []) {
   students.forEach((student, index) => {
     const name = String(student.full_name || 'Unnamed student');
     const entry = existingEntries.find(item => String(item.studentId) === String(student.id) || item.student === name);
-    const selectedStatus = entry?.status || '';
+    const selectedStatus = entry?.status || 'Present';
     const row = document.createElement('article');
     row.className = 'att-take-row';
     row.dataset.studentId = student.id;
@@ -2618,13 +3670,7 @@ function renderAttendanceStudents(students, existingEntries = []) {
     row.dataset.studentSearch = `${name} ${student.id || ''}`.toLowerCase();
     row.innerHTML = `
       <div class="att-student-meta"><span class="att-roster-number">${String(index + 1).padStart(2, '0')}</span><span class="att-roster-avatar" aria-hidden="true">${escapeClassText(name.trim().slice(0, 1).toUpperCase())}</span><div><span class="att-student-name">${escapeClassText(name)}</span><small class="att-student-id">${escapeClassText(student.id || '')}</small></div></div>
-      <div class="att-status-control">
-        <select class="att-status-select" aria-label="Attendance status for ${escapeClassText(name)}">
-          <option value="" ${!selectedStatus ? 'selected' : ''}>Mark status</option>
-          <option value="Present" ${selectedStatus === 'Present' ? 'selected' : ''}>Present</option>
-          <option value="Absent" ${selectedStatus === 'Absent' ? 'selected' : ''}>Absent</option>
-        </select>
-      </div>`;
+      <div class="att-status-control"><label class="att-switch ${selectedStatus === 'Present' ? 'is-present' : ''}"><input class="att-status-toggle" type="checkbox" role="switch" aria-label="Attendance for ${escapeClassText(name)}" ${selectedStatus === 'Present' ? 'checked' : ''}><span class="att-switch-track" aria-hidden="true"></span><span class="att-switch-label">${selectedStatus === 'Present' ? 'Present' : 'Absent'}</span></label></div>`;
     attendanceStudentList.appendChild(row);
   });
   updateAttendanceCounts();
@@ -2633,23 +3679,22 @@ function renderAttendanceStudents(students, existingEntries = []) {
 function updateAttendanceCounts() {
   const rows = [...document.querySelectorAll('#attendanceStudentList .att-take-row')];
   const tally = rows.reduce((counts, row) => {
-    const select = row.querySelector('.att-status-select');
-    const status = select?.value;
-    select?.classList.toggle('is-present', status === 'Present');
-    select?.classList.toggle('is-absent', status === 'Absent');
+    const toggle = row.querySelector('.att-status-toggle');
+    const status = toggle?.checked ? 'Present' : 'Absent';
+    const label = row.querySelector('.att-switch-label');
+    const control = row.querySelector('.att-switch');
+    if (label) label.textContent = status;
+    control?.classList.toggle('is-present', status === 'Present');
     if (status === 'Present') counts.present++;
-    else if (status === 'Absent') counts.absent++;
-    else counts.unmarked++;
+    else counts.absent++;
     return counts;
   }, { present: 0, absent: 0, unmarked: 0 });
   const rosterCount = document.getElementById('attendanceRosterCount');
   if (rosterCount) rosterCount.textContent = `${rows.length} ${rows.length === 1 ? 'student' : 'students'}`;
   const presentCount = document.getElementById('attendancePresentCount');
   const absentCount = document.getElementById('attendanceAbsentCount');
-  const unmarkedCount = document.getElementById('attendanceUnmarkedCount');
   if (presentCount) presentCount.textContent = `${tally.present} present`;
   if (absentCount) absentCount.textContent = `${tally.absent} absent`;
-  if (unmarkedCount) unmarkedCount.textContent = `${tally.unmarked} unmarked`;
 }
 
 function filterAttendanceStudents() {
@@ -2661,11 +3706,7 @@ function filterAttendanceStudents() {
 
 document.getElementById('attendanceStudentSearch')?.addEventListener('input', filterAttendanceStudents);
 document.getElementById('markAllPresent')?.addEventListener('click', () => {
-  document.querySelectorAll('#attendanceStudentList .att-status-select').forEach(select => { select.value = 'Present'; });
-  updateAttendanceCounts();
-});
-document.getElementById('clearAttendanceMarks')?.addEventListener('click', () => {
-  document.querySelectorAll('#attendanceStudentList .att-status-select').forEach(select => { select.value = ''; });
+  document.querySelectorAll('#attendanceStudentList .att-status-toggle').forEach(toggle => { toggle.checked = true; });
   updateAttendanceCounts();
 });
 
@@ -2688,12 +3729,27 @@ function openAttendanceModal(classId) {
   attendanceTime.value = `${hours}:${minutes}`;
   const search = document.getElementById('attendanceStudentSearch');
   if (search) search.value = '';
-  const students = loadAllStudents().filter(s => s.class === classId);
-  renderAttendanceStudents(students);
+  const preferredSection = activeSectionContext?.classId === classId ? activeSectionContext.section : (classModal.dataset.currentSection || 'A');
+  populateClassSectionSelect(attendanceSectionSelect, classId, preferredSection).then(() => refreshAttendanceRoster(classId)).catch(error => {
+    attendanceStudentList.innerHTML = `<p class="attendance-empty">${escapeClassText(error.message || 'Could not load section roster.')}</p>`;
+  });
+}
+
+async function refreshAttendanceRoster(classId, existingEntries = []) {
+  const section = attendanceSectionSelect?.value || 'A';
+  classModal.dataset.currentSection = section;
+  if (attendanceModalTitle) attendanceModalTitle.textContent = `${attendanceRecordId.value ? 'Edit' : 'Take'} Attendance — ${studentCourseLabel(classId)} · Section ${section}`;
+  const students = await loadClassSectionRoster(classId, section);
+  renderAttendanceStudents(students, existingEntries);
   filterAttendanceStudents();
 }
 
-window.editAttendance = function(recordId) {
+attendanceSectionSelect?.addEventListener('change', () => {
+  const classId = classModal.dataset.currentClass;
+  if (classId) refreshAttendanceRoster(classId).catch(error => showAppToast(error.message || 'Could not load this section.'));
+});
+
+window.editAttendance = async function(recordId) {
   if (!['admin', 'teacher'].includes(getPortalUser()?.role)) return;
   const records = loadAttendance();
   const record = records.find(r => r.id === recordId);
@@ -2705,22 +3761,20 @@ window.editAttendance = function(recordId) {
   if (classLabel) classLabel.textContent = className;
   attendanceModal.classList.add("show");
 
-  if (attendanceModalTitle) attendanceModalTitle.textContent = `Edit Attendance — ${className}`;
-  
   attendanceRecordId.value = record.id;
   attendanceDate.value = record.date;
   document.getElementById('attendanceDateDisplay').value = formatDobForDisplay(attendanceDate.value);
   attendanceTime.value = record.time;
 
-  const students = loadAllStudents().filter(s => s.class === record.className);
   const search = document.getElementById('attendanceStudentSearch');
   if (search) search.value = '';
-  renderAttendanceStudents(students, record.students || []);
-  filterAttendanceStudents();
+  await populateClassSectionSelect(attendanceSectionSelect, record.className, record.section || 'A');
+  if (attendanceModalTitle) attendanceModalTitle.textContent = `Edit Attendance — ${className} · Section ${attendanceSectionSelect.value}`;
+  await refreshAttendanceRoster(record.className, record.students || []);
 };
 
 attendanceStudentList?.addEventListener('change', event => {
-  if (event.target.matches('.att-status-select')) {
+  if (event.target.matches('.att-status-toggle')) {
     updateAttendanceCounts();
   }
 });
@@ -2730,40 +3784,37 @@ saveAttendanceBtn.addEventListener("click", () => {
   const records = loadAttendance();
   const attendanceData = [];
   const allRows = document.querySelectorAll("#attendanceStudentList .att-take-row");
-  const unmarkedRows = [...allRows].filter(row => !row.querySelector('.att-status-select')?.value);
-  if (unmarkedRows.length) {
-    updateAttendanceCounts();
-    return alert(`Mark attendance for all students before saving. ${unmarkedRows.length} still unmarked.`);
-  }
-
   allRows.forEach(row => {
     const studentNameEl = row.querySelector(".att-student-name");
     const studentId = row.dataset.studentId;
-    const statusSelect = row.querySelector('.att-status-select');
+    const statusToggle = row.querySelector('.att-status-toggle');
 
-    if (studentNameEl && statusSelect?.value) {
+    if (studentNameEl && statusToggle) {
       attendanceData.push({
         studentId: studentId,
         student: studentNameEl.textContent.trim(),
-        status: statusSelect.value
+        status: statusToggle.checked ? 'Present' : 'Absent'
       });
     }
   });
 
   const editingId = attendanceRecordId.value ? parseInt(attendanceRecordId.value, 10) : null;
   const currentClass = classModal.dataset.currentClass;
+  const currentSection = attendanceSectionSelect?.value || 'A';
 
   if (editingId) {
     const idx = records.findIndex(r => r.id === editingId);
     if (idx !== -1) {
       records[idx].date = attendanceDate.value;
       records[idx].time = attendanceTime.value;
+      records[idx].section = currentSection;
       records[idx].students = attendanceData;
     }
   } else {
     records.push({
       id: Date.now(),
       className: currentClass,
+      section: currentSection,
       date: attendanceDate.value,
       time: attendanceTime.value,
       students: attendanceData
@@ -2782,11 +3833,12 @@ function showAttendanceRecords() {
   attendanceRecordsModal.classList.add("show");
   const records = loadAttendance();
   const currentClass = classModal.dataset.currentClass;
+  const currentSection = classModal.dataset.currentSection || attendanceSectionSelect?.value || 'A';
   const user = getPortalUser();
   if (!user) return;
   const ownProfile = user.role === 'student' ? loadAllStudents().find(student => isStudentProfileForUser(student, user)) : null;
   let classRecords = currentClass
-    ? records.filter(r => r.className === currentClass)
+    ? records.filter(r => r.className === currentClass && (r.section || 'A') === currentSection)
     : records;
   if (user.role === 'student') {
     classRecords = ownProfile ? classRecords
@@ -2895,7 +3947,7 @@ function showAttendanceRecords() {
           </div>
         </div>
         <div>
-          ${user.role === 'student' ? '' : `<button class="edit-btn" onclick="editAttendance(${record.id})">Edit</button>`}
+          ${user.role === 'student' ? '' : `<button class="edit-btn" data-edit-attendance="${escapeClassText(record.id)}">Edit</button>`}
         </div>
       </div>
       <div class="att-student-list">
@@ -3041,17 +4093,45 @@ function openSubjectsModal() {
   const currentClass = classModal.dataset.currentClass;
   subjectsModalTitle.textContent = `Subjects — ${classLabel.textContent}`;
   subjectsModal.classList.add("show");
-  renderSubjectsList(currentClass);
+  const preferredSection = activeSectionContext?.classId === currentClass ? activeSectionContext.section : (classModal.dataset.currentSection || 'A');
+  populateClassSectionSelect(subjectsSectionSelect, currentClass, preferredSection).then(() => {
+    classModal.dataset.currentSection = subjectsSectionSelect.value;
+    return loadClassSectionRoster(currentClass, subjectsSectionSelect.value);
+  }).then(() => {
+    renderSubjectsList(currentClass, subjectsSectionSelect.value);
+  }).catch(error => {
+    subjectsListContainer.innerHTML = `<p class="section-load-error">${escapeClassText(error.message || 'Could not load class sections.')}</p>`;
+  });
 }
 
-function renderSubjectsList(classId) {
+subjectsSectionSelect?.addEventListener('change', () => {
+  const classId = classModal.dataset.currentClass;
+  if (!classId) return;
+  classModal.dataset.currentSection = subjectsSectionSelect.value;
+  loadClassSectionRoster(classId, subjectsSectionSelect.value)
+    .then(() => renderSubjectsList(classId, subjectsSectionSelect.value))
+    .catch(error => showAppToast(error.message || 'Could not load this section.'));
+});
+
+function subjectsStorageKey(classId, section) {
+  return `${classId}::${section}`;
+}
+
+function marksStorageKey(classId, section, subjectName) {
+  return `${classId}::${section}::${subjectName}`;
+}
+
+function renderSubjectsList(classId, section = subjectsSectionSelect?.value || 'A') {
   const allSubjects = loadSubjects();
-  const classSubjects = allSubjects[classId] || ["English", "Mathematics", "Science", "Social Science"];
-  if (!allSubjects[classId]) {
-    allSubjects[classId] = classSubjects;
+  const key = subjectsStorageKey(classId, section);
+  const classSubjects = allSubjects[key] || [...(allSubjects[classId] || ["English", "Mathematics", "Science", "Social Science"])];
+  if (!allSubjects[key]) {
+    allSubjects[key] = classSubjects;
     saveSubjects(allSubjects);
   }
 
+  classModal.dataset.currentSection = section;
+  subjectsModalTitle.textContent = `Subjects — ${studentCourseLabel(classId)} · Section ${section}`;
   subjectsListContainer.innerHTML = "";
 
   if (classSubjects.length === 0) {
@@ -3062,8 +4142,9 @@ function renderSubjectsList(classId) {
   classSubjects.forEach((sub, index) => {
     const card = document.createElement("div");
     card.className = "subject-card";
-    const markRecord = loadMarks()[`${classId}_${sub}`];
-    const classSize = loadAllStudents().filter(student => student.class === classId).length;
+    const allMarks = loadMarks();
+    const markRecord = getScopedMarksRecord(allMarks, classId, section, sub);
+    const classSize = loadAllStudents().filter(student => student.class === classId && (student.section || 'A') === section).length;
     const scoredCount = Object.values(markRecord?.studentScores || {}).filter(score => [...(score.units || []), ...(score.terminals || []), score.finalExam].some(value => value !== '' && value !== undefined && value !== null)).length;
     const subjectName = document.createElement('strong');
     subjectName.className = 'subject-name';
@@ -3080,25 +4161,48 @@ function renderSubjectsList(classId) {
     card.append(subjectInfo, actions);
 
     card.querySelector(".action-marks").addEventListener("click", () => {
-      openMarksModal(sub, classId);
+      void openMarksModal(sub, classId, section);
     });
 
     card.querySelector(".action-edit").addEventListener("click", () => {
       const newName = prompt("Edit subject name:", sub);
       if (newName && newName.trim() && newName.trim() !== sub) {
         classSubjects[index] = newName.trim();
-        allSubjects[classId] = classSubjects;
+        allSubjects[key] = classSubjects;
         saveSubjects(allSubjects);
-        renderSubjectsList(classId);
+        const allMarks = loadMarks();
+        const oldMarkKey = marksStorageKey(classId, section, sub);
+        const newMarkKey = marksStorageKey(classId, section, newName.trim());
+        const legacyMarkKey = `${classId}_${sub}`;
+        const source = allMarks[oldMarkKey] || allMarks[legacyMarkKey];
+        if (source && !allMarks[newMarkKey]) {
+          const sectionStudentIds = new Set(loadAllStudents()
+            .filter(student => student.class === classId && (student.section || 'A') === section)
+            .map(student => String(student.id)));
+          allMarks[newMarkKey] = {
+            ...source,
+            studentScores: Object.fromEntries(Object.entries(source.studentScores || {}).filter(([studentId]) => sectionStudentIds.has(String(studentId)))),
+          };
+          if (allMarks[legacyMarkKey]?.studentScores) {
+            sectionStudentIds.forEach(studentId => delete allMarks[legacyMarkKey].studentScores[studentId]);
+            if (!Object.keys(allMarks[legacyMarkKey].studentScores).length) delete allMarks[legacyMarkKey];
+          }
+        }
+        delete allMarks[oldMarkKey];
+        saveMarks(allMarks);
+        renderSubjectsList(classId, section);
       }
     });
 
     card.querySelector(".action-delete").addEventListener("click", () => {
       if (confirm(`Delete "${sub}" and its marks records?`)) {
         classSubjects.splice(index, 1);
-        allSubjects[classId] = classSubjects;
+        allSubjects[key] = classSubjects;
         saveSubjects(allSubjects);
-        renderSubjectsList(classId);
+        const allMarks = loadMarks();
+        delete allMarks[marksStorageKey(classId, section, sub)];
+        saveMarks(allMarks);
+        renderSubjectsList(classId, section);
       }
     });
 
@@ -3109,43 +4213,56 @@ function renderSubjectsList(classId) {
 if (addSubjectBtn) {
   addSubjectBtn.addEventListener("click", () => {
     const currentClass = classModal.dataset.currentClass;
+    const section = subjectsSectionSelect?.value || 'A';
     const name = newSubjectName.value.trim();
     if (!name) return alert("Please enter a subject name.");
 
     const allSubjects = loadSubjects();
-    const classSubjects = allSubjects[currentClass] || [];
+    const key = subjectsStorageKey(currentClass, section);
+    const classSubjects = allSubjects[key] || [...(allSubjects[currentClass] || [])];
 
     if (classSubjects.some(s => s.toLowerCase() === name.toLowerCase())) {
       return alert("This subject already exists in this class.");
     }
 
     classSubjects.push(name);
-    allSubjects[currentClass] = classSubjects;
+    allSubjects[key] = classSubjects;
     saveSubjects(allSubjects);
 
     newSubjectName.value = "";
-    renderSubjectsList(currentClass);
+    renderSubjectsList(currentClass, section);
   });
 }
 
-function openMarksModal(subjectName, classId) {
+async function openMarksModal(subjectName, classId, section = 'A') {
   currentActiveSubject = subjectName;
   marksModal.dataset.classId = classId;
+  marksModal.dataset.section = section;
+  try {
+    await loadClassSectionRoster(classId, section);
+  } catch (error) {
+    showAppToast(error.message || 'Could not load marks roster.');
+    return;
+  }
   subjectsModal.classList.remove("show");
   marksModal.classList.add("show");
-  marksModalTitle.textContent = `${subjectName} — Marks Sheet (${classLabel.textContent})`;
+  marksModalTitle.textContent = `${subjectName} — Marks Sheet (${studentCourseLabel(classId)} · Section ${section})`;
 
   const allMarks = loadMarks();
-  const subjectKey = `${classId}_${subjectName}`;
-  const record = allMarks[subjectKey] || {
+  const subjectKey = marksStorageKey(classId, section, subjectName);
+  const record = allMarks[subjectKey] || allMarks[`${classId}_${subjectName}`] || {
     config: { unitCount: 1, terminalCount: 1, maxMarks: { unit: 20, terminal: 80, finalExam: 100 } },
     studentScores: {}
   };
 
-  currentExamConfig = record.config || {
-    unitCount: 1,
-    terminalCount: 1,
-    maxMarks: { unit: 20, terminal: 80, finalExam: 100 }
+  currentExamConfig = {
+    unitCount: Math.max(1, Number(record.config?.unitCount) || 1),
+    terminalCount: Math.max(1, Number(record.config?.terminalCount) || 1),
+    maxMarks: {
+      unit: Number(record.config?.maxMarks?.unit) || 20,
+      terminal: Number(record.config?.maxMarks?.terminal) || 80,
+      finalExam: Number(record.config?.maxMarks?.finalExam) || 100,
+    },
   };
 
   maxUnitTest.value = currentExamConfig.maxMarks.unit || 20;
@@ -3154,11 +4271,15 @@ function openMarksModal(subjectName, classId) {
   const search = document.getElementById('marksStudentSearch');
   if (search) search.value = '';
 
-  renderDynamicMarksTable(classId, record.studentScores || {});
+  const sectionStudentIds = new Set(loadAllStudents()
+    .filter(student => student.class === classId && (student.section || 'A') === section)
+    .map(student => String(student.id)));
+  const scopedScores = Object.fromEntries(Object.entries(record.studentScores || {}).filter(([studentId]) => sectionStudentIds.has(String(studentId))));
+  renderDynamicMarksTable(classId, section, scopedScores);
 }
 
-function renderDynamicMarksTable(classId, studentScores) {
-  const students = loadAllStudents().filter(s => s.class === classId);
+function renderDynamicMarksTable(classId, section, studentScores) {
+  const students = loadAllStudents().filter(s => s.class === classId && (s.section || 'A') === section);
   students.sort((a, b) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true, sensitivity: 'base' }));
 
   let headerHtml = `
@@ -3170,7 +4291,7 @@ function renderDynamicMarksTable(classId, studentScores) {
     headerHtml += `
       <th class="th-col-header">
         UT ${i}<small>/ ${currentExamConfig.maxMarks.unit}</small>
-        ${currentExamConfig.unitCount > 1 && i === currentExamConfig.unitCount ? `<button type="button" class="del-col-btn" title="Remove this Test" onclick="removeLastTest('unit')">✕</button>` : ''}
+        ${currentExamConfig.unitCount > 1 && i === currentExamConfig.unitCount ? `<button type="button" class="del-col-btn" title="Remove this Test" data-remove-marks-column="unit">✕</button>` : ''}
       </th>
     `;
   }
@@ -3179,7 +4300,7 @@ function renderDynamicMarksTable(classId, studentScores) {
     headerHtml += `
       <th class="th-col-header">
         Term ${i}<small>/ ${currentExamConfig.maxMarks.terminal}</small>
-        ${currentExamConfig.terminalCount > 1 && i === currentExamConfig.terminalCount ? `<button type="button" class="del-col-btn" title="Remove this Terminal" onclick="removeLastTest('terminal')">✕</button>` : ''}
+        ${currentExamConfig.terminalCount > 1 && i === currentExamConfig.terminalCount ? `<button type="button" class="del-col-btn" title="Remove this Terminal" data-remove-marks-column="terminal">✕</button>` : ''}
       </th>
     `;
   }
@@ -3197,6 +4318,7 @@ function renderDynamicMarksTable(classId, studentScores) {
   if (students.length === 0) {
     const totalCols = 1 + currentExamConfig.unitCount + currentExamConfig.terminalCount + 3;
     marksTableBody.innerHTML = `<tr><td colspan="${totalCols}" style="text-align:center; color:var(--muted);">No students enrolled in this class.</td></tr>`;
+    updateMarksSummary();
     return;
   }
 
@@ -3269,12 +4391,17 @@ function updateMarksSummary() {
   const rows = [...document.querySelectorAll('#marksTableBody tr[data-student-id]')];
   const entered = rows.filter(row => [...row.querySelectorAll('.marks-input')].some(input => input.value !== ''));
   const percentages = entered.map(row => parseFloat(row.querySelector('.pct-display')?.textContent) || 0);
+  const classScore = entered.reduce((sum, row) => sum + [...row.querySelectorAll('.marks-input')].reduce((rowSum, input) => rowSum + (Number(input.value) || 0), 0), 0);
+  const totalMax = (Number(maxUnitTest.value) * currentExamConfig.unitCount)
+    + (Number(maxTerminal.value) * currentExamConfig.terminalCount)
+    + Number(maxFinal.value);
   const count = document.getElementById('marksStudentCount');
   const enteredCount = document.getElementById('marksEnteredCount');
   const average = document.getElementById('marksAverage');
   if (count) count.textContent = String(rows.length);
   if (enteredCount) enteredCount.textContent = `${entered.length} / ${rows.length}`;
   if (average) average.textContent = entered.length ? `${(percentages.reduce((sum, value) => sum + value, 0) / entered.length).toFixed(1)}%` : '—';
+  if (marksClassTotal) marksClassTotal.textContent = `${classScore.toFixed(1).replace(/\.0$/, '')} / ${(totalMax * entered.length).toFixed(1).replace(/\.0$/, '')}`;
 }
 
 document.getElementById('marksStudentSearch')?.addEventListener('input', filterMarksStudents);
@@ -3309,7 +4436,7 @@ function calculateDynamicRow(row) {
   const tMax = parseFloat(maxTerminal.value) || 0;
   const fMax = parseFloat(maxFinal.value) || 0;
 
-  const totalMax = (uMax * currentExamConfig.unitCount) + 
+  const totalMax = (uMax * currentExamConfig.unitCount) +
                    (tMax * currentExamConfig.terminalCount) + 
                    fMax;
 
@@ -3366,6 +4493,10 @@ if (addTerminalColBtn) {
 }
 
 window.removeLastTest = function(type) {
+  const label = type === 'unit' ? `UT ${currentExamConfig.unitCount}` : `Term ${currentExamConfig.terminalCount}`;
+  if (!confirm(`Are you sure you want to remove ${label}?`)) {
+    return;
+  }
   if (type === 'unit' && currentExamConfig.unitCount > 1) {
     currentExamConfig.unitCount -= 1;
   } else if (type === 'terminal' && currentExamConfig.terminalCount > 1) {
@@ -3375,7 +4506,8 @@ window.removeLastTest = function(type) {
 };
 
 function refreshTablePreservingInputs() {
-  const currentClass = classModal.dataset.currentClass;
+  const currentClass = marksModal.dataset.classId || classModal.dataset.currentClass;
+  const section = marksModal.dataset.section || 'A';
   const tempScores = {};
   document.querySelectorAll("#marksTableBody tr").forEach(row => {
     const sId = row.dataset.studentId;
@@ -3385,72 +4517,83 @@ function refreshTablePreservingInputs() {
       const terminals = [];
       row.querySelectorAll(".score-terminal").forEach(inp => terminals.push(inp.value));
       tempScores[sId] = {
-        units: units,
-        terminals: terminals,
+        units,
+        terminals,
         finalExam: row.querySelector(".score-final").value
       };
     }
   });
 
-  renderDynamicMarksTable(currentClass, tempScores);
+  renderDynamicMarksTable(currentClass, section, tempScores);
 }
 
 [maxUnitTest, maxTerminal, maxFinal].forEach(elem => {
   if (elem) {
     elem.addEventListener("input", () => {
-      document.querySelectorAll("#marksTableBody tr").forEach(row => {
-        row.querySelectorAll("input").forEach(inp => validateAndClampMax(inp));
-        calculateDynamicRow(row);
-      });
+      currentExamConfig.maxMarks = {
+        unit: Number(maxUnitTest.value),
+        terminal: Number(maxTerminal.value),
+        finalExam: Number(maxFinal.value),
+      };
+      refreshTablePreservingInputs();
     });
   }
 });
 
 if (saveMarksBtn) {
-  saveMarksBtn.addEventListener("click", () => {
+  saveMarksBtn.addEventListener('click', async () => {
     if (!['admin', 'teacher'].includes(getPortalUser()?.role)) return;
-    const currentClass = classModal.dataset.currentClass;
-    const subjectKey = `${currentClass}_${currentActiveSubject}`;
-    const allMarks = loadMarks();
-
-    currentExamConfig.maxMarks = {
-      unit: parseFloat(maxUnitTest.value) || 0,
-      terminal: parseFloat(maxTerminal.value) || 0,
-      finalExam: parseFloat(maxFinal.value) || 0
-    };
+    const classId = marksModal.dataset.classId;
+    const section = marksModal.dataset.section || 'A';
+    const unitMax = Number(maxUnitTest.value);
+    const terminalMax = Number(maxTerminal.value);
+    const finalMax = Number(maxFinal.value);
+    if (![unitMax, terminalMax, finalMax].every(value => Number.isFinite(value) && value > 0)) {
+      showAppToast('Maximum marks for each exam must be greater than zero.');
+      return;
+    }
 
     const studentScores = {};
-
-    document.querySelectorAll("#marksTableBody tr").forEach(row => {
-      const studentId = row.dataset.studentId;
-      if (studentId) {
-        const units = [];
-        row.querySelectorAll(".score-unit").forEach(inp => units.push(inp.value));
-
-        const terminals = [];
-        row.querySelectorAll(".score-terminal").forEach(inp => terminals.push(inp.value));
-
-        studentScores[studentId] = {
-          units: units,
-          terminals: terminals,
-          finalExam: row.querySelector(".score-final").value
-        };
+    for (const row of document.querySelectorAll('#marksTableBody tr[data-student-id]')) {
+      const units = [...row.querySelectorAll('.score-unit')].map(input => input.value);
+      const terminals = [...row.querySelectorAll('.score-terminal')].map(input => input.value);
+      const finalExam = row.querySelector('.score-final')?.value || '';
+      const allScores = [
+        ...units.map(value => [value, unitMax]),
+        ...terminals.map(value => [value, terminalMax]),
+        [finalExam, finalMax],
+      ];
+      if (allScores.some(([value, max]) => value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > max))) {
+        showAppToast('Enter marks within each exam’s maximum score before saving.');
+        return;
       }
-    });
+      studentScores[row.dataset.studentId] = { units, terminals, finalExam };
+    }
 
-    allMarks[subjectKey] = {
+    currentExamConfig.maxMarks = { unit: unitMax, terminal: terminalMax, finalExam: finalMax };
+    const allMarks = loadMarks();
+    allMarks[marksStorageKey(classId, section, currentActiveSubject)] = {
       config: currentExamConfig,
-      studentScores: studentScores
+      studentScores,
     };
-
+    const legacyKey = `${classId}_${currentActiveSubject}`;
+    if (allMarks[legacyKey]?.studentScores) {
+      Object.keys(studentScores).forEach(studentId => delete allMarks[legacyKey].studentScores[studentId]);
+      if (!Object.keys(allMarks[legacyKey].studentScores).length) delete allMarks[legacyKey];
+    }
     saveMarks(allMarks);
-    renderProgressDashboard();
-    alert(`Marks for "${currentActiveSubject}" saved successfully!`);
-    marksModal.classList.remove("show");
-    subjectsModal.classList.add("show");
+    renderSubjectsList(classId, section);
+    saveMarksBtn.disabled = true;
+    try {
+      await persistCampusDataNow('school_marks', allMarks);
+      showAppToast('Marks and calculations saved.');
+    } catch (error) {
+      showAppToast(`Marks are saved on this device, but could not sync: ${error.message || 'Please try again.'}`);
+    } finally {
+      saveMarksBtn.disabled = false;
+    }
   });
 }
-
 // Navigation handlers between Subjects and Marks modals
 if (subjectsBtn) subjectsBtn.addEventListener("click", openSubjectsModal);
 if (closeSubjectsModal) closeSubjectsModal.addEventListener("click", () => {
@@ -3563,7 +4706,7 @@ if (classSearch) classSearch.addEventListener('input', (e) => renderClassStudent
 if (classNav) classNav.addEventListener('click', (event) => {
   const button = event.target.closest('[data-class-select]');
   if (button) {
-    navigateAppView('class', button.dataset.classSelect);
+    navigateAppView(getPortalUser()?.role === 'admin' ? 'sections' : 'class', button.dataset.classSelect);
   }
 });
 if (classDashboard) classDashboard.addEventListener('click', async (event) => {
@@ -3571,14 +4714,13 @@ if (classDashboard) classDashboard.addEventListener('click', async (event) => {
   if (studentNavLink) {
     classDashboard.querySelectorAll('.student-portal-nav .student-nav-link').forEach(link => link.classList.toggle('is-active', link === studentNavLink));
   }
-  if (event.target.closest('[data-student-home]')) {
-    const workspace = classDashboard.querySelector('.class-features-grid');
-    if (workspace) { workspace.hidden = true; workspace.classList.remove('module-window-open'); }
-    classDashboard.querySelectorAll('[data-open-module]').forEach(button => button.classList.remove('selected'));
-    return;
-  }
-  if (event.target.closest('[data-open-profile]')) {
-    adminProfileButton?.click();
+  if (event.target.closest('[data-add-student]')) {
+    if (activeSectionWorkspace.stats.availableSeats <= 0) {
+      showAppToast(`You can't add a student. ${activeSectionWorkspace.course} Section ${activeSectionWorkspace.section} is already full.`);
+      return;
+    }
+    resetStudentFormFields(activeSectionContext.classId);
+    openFormModal(activeSectionContext.classId);
     return;
   }
   const closeModule = event.target.closest('[data-close-module]');
@@ -3592,6 +4734,7 @@ if (classDashboard) classDashboard.addEventListener('click', async (event) => {
   const moduleButton = event.target.closest('[data-open-module]');
   if (moduleButton) {
     openClassModule(moduleButton.dataset.openModule);
+    if (moduleButton.dataset.openModule === 'leaveApplicationSection') void renderMyLeaveApplications();
     return;
   }
   const reportButton = event.target.closest('[data-download-report]');
@@ -3636,14 +4779,56 @@ if (classDashboard) classDashboard.addEventListener('click', async (event) => {
     if (form) closeFeatureFormWindow(form);
     return;
   }
+  const loadSubmissions = event.target.closest('[data-load-assignment-submissions]');
+  if (loadSubmissions) {
+    loadSubmissions.disabled = true;
+    try {
+      const assignmentId = loadSubmissions.dataset.loadAssignmentSubmissions;
+      const { submissions = [] } = await requestStudentApi(`/api/campus-data/assignments/${encodeURIComponent(assignmentId)}/submissions`);
+      const list = loadSubmissions.closest('.legacy-submission-photos');
+      if (list) {
+        const links = renderLegacyAssignmentPhotoLinks(assignmentId, submissions);
+        list.innerHTML = `${links || '<span>No photos submitted yet.</span>'}<button class="feature-small-btn" type="button" data-load-assignment-submissions="${escapeClassText(assignmentId)}">Refresh submissions</button>`;
+      }
+    } catch (error) {
+      loadSubmissions.disabled = false;
+      showAppToast(error.message || 'Could not load assignment submissions.');
+    }
+    return;
+  }
   const complete = event.target.closest('[data-complete-assignment]');
   if (complete) {
     const user = getPortalUser();
     if (user?.role !== 'student') return;
+    const assignmentId = complete.dataset.completeAssignment;
+    const file = complete.closest('.feature-row')?.querySelector('[data-assignment-photo]')?.files?.[0];
+    if (!file) {
+      showAppToast('Choose an assignment photo before submitting.');
+      return;
+    }
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1048576) {
+      showAppToast('Choose a PNG, JPG, or WebP image up to 1 MB.');
+      return;
+    }
+    complete.disabled = true;
     try {
-      await requestStudentApi(`/api/campus-data/assignments/${encodeURIComponent(complete.dataset.completeAssignment)}/complete`, { method: 'POST', body: JSON.stringify({}) });
+      const attachmentData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read the selected photo.'));
+        reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+        reader.readAsDataURL(file);
+      });
+      await requestStudentApi(`/api/campus-data/assignments/${encodeURIComponent(assignmentId)}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          attachmentName: file?.name || '',
+          attachmentType: file?.type || '',
+          attachmentData,
+        }),
+      });
       await syncCampusDataFromMongoDB();
     } catch (error) {
+      complete.disabled = false;
       showAppToast(error.message || 'Could not save assignment completion.');
       return;
     }
@@ -3664,10 +4849,48 @@ if (classDashboard) classDashboard.addEventListener('click', async (event) => {
   }
   const button = event.target.closest('[data-class-action]');
   if (button) {
+    if (getPortalUser()?.role === 'admin' && ['roster', 'add-student'].includes(button.dataset.classAction)) {
+      navigateAppView('sections', classDashboard.dataset.currentClass);
+      return;
+    }
     if (button.dataset.classAction === 'assignment') {
       const form = document.getElementById('assignmentForm');
       if (form) { form.hidden = false; form.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     } else handleClassDashboardAction(button.dataset.classAction);
+  }
+});
+if (classDashboard) classDashboard.addEventListener('submit', async event => {
+  const form = event.target.closest('#leaveApplicationForm');
+  if (!form) return;
+  event.preventDefault();
+  const status = form.querySelector('#leaveApplicationStatus');
+  const submit = form.querySelector('[type="submit"]');
+  const values = new FormData(form);
+  const file = values.get('proof');
+  if (!(file instanceof File) || !file.size || file.size > 1024 * 1024 || !['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    status.textContent = 'Choose a PDF or image proof smaller than 1 MB.';
+    return;
+  }
+  submit.disabled = true;
+  status.textContent = 'Submitting leave application…';
+  try {
+    const proofData = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read the selected proof file.'));
+      reader.readAsDataURL(file);
+    });
+    const response = await requestStudentApi('/api/leave-applications', {
+      method: 'POST',
+      body: JSON.stringify({ reason: values.get('reason'), fromDate: values.get('fromDate'), toDate: values.get('toDate'), proofName: file.name, proofType: file.type, proofData })
+    });
+    status.textContent = response.message || 'Leave application submitted.';
+    form.reset();
+    await renderMyLeaveApplications();
+  } catch (error) {
+    status.textContent = error.message || 'Could not submit your leave application.';
+  } finally {
+    submit.disabled = false;
   }
 });
 document.addEventListener('click', (event) => {
@@ -3783,7 +5006,299 @@ document.getElementById('global-search')?.addEventListener('input', event => {
 
 // Sidebar modules render inside the main dashboard content area.
 // Module actions remain available as buttons within that page.
-function renderSidebarModule(module) {
+async function fetchLeaveApplications() {
+  return requestStudentApi('/api/leave-applications');
+}
+
+function leaveDate(value) {
+  return value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+}
+
+async function showLeaveProof(id, name, container) {
+  const token = sessionStorage.getItem('authToken');
+  const response = await fetch(`/api/leave-applications/${encodeURIComponent(id)}/proof`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error('Could not load the attached proof.');
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  container.replaceChildren();
+  container.hidden = false;
+  container.dataset.objectUrl = url;
+  if (blob.type === 'application/pdf') {
+    const frame = document.createElement('iframe');
+    frame.src = url;
+    frame.title = `Leave proof: ${name || 'attached document'}`;
+    frame.className = 'leave-proof-frame';
+    container.appendChild(frame);
+  } else {
+    const image = document.createElement('img');
+    image.src = url;
+    image.alt = `Leave proof: ${name || 'attached image'}`;
+    image.className = 'leave-proof-image';
+    container.appendChild(image);
+  }
+}
+
+async function renderTeacherLeaveApplications(view) {
+  view.querySelectorAll('[data-proof-preview]').forEach(preview => {
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+  });
+  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">TEACHER WORKSPACE</span><h1>Leave applications</h1><p>Submit your own leave request and review student requests for your assigned sections.</p></div><span class="module-page-symbol">▤</span></div><section class="module-record-panel"><h2>My leave requests</h2><form id="teacherLeaveForm" class="school-support-form"><div class="school-account-facts"><label>From<input name="fromDate" type="date" required></label><label>To<input name="toDate" type="date" required></label></div><label>Reason<textarea name="reason" rows="3" maxlength="1000" required></textarea></label><button class="btn primary" type="submit">Submit leave request</button><p id="teacherLeaveFormStatus" role="status"></p></form><div id="teacherLeaveHistory" class="module-records-list"><p>Loading your requests…</p></div></section><section class="module-record-panel"><h2>Student leave applications</h2><div id="leaveApplicationsList" class="module-records-list"><p>Loading leave applications…</p></div></section>`;
+  const list = view.querySelector('#leaveApplicationsList');
+  try {
+    const [{ applications = [] }, { applications: teacherApplications = [] }] = await Promise.all([fetchLeaveApplications(), requestStudentApi('/api/leave-applications/teacher')]);
+    list.innerHTML = applications.length ? applications.map(item => `<article class="module-record-item leave-application-item"><div class="leave-application-copy"><h3>${escapeHtml(item.studentName)} · ${escapeHtml(item.usn)}</h3><p><strong>Section:</strong> ${escapeHtml(item.section)} · <strong>Leave:</strong> ${leaveDate(item.fromDate)} – ${leaveDate(item.toDate)}</p><p>${escapeHtml(item.reason)}</p><small>${escapeHtml(item.status || 'Pending')} · Submitted ${leaveDate(item.createdAt)}</small><div class="leave-proof-preview" data-proof-preview hidden></div></div><div class="leave-application-actions"><button class="module-primary-action" type="button" data-leave-proof="${escapeHtml(item._id)}" data-proof-name="${escapeHtml(item.proofName)}">View proof</button><button class="module-primary-action leave-accept" type="button" data-leave-decision="Approved" data-application-id="${escapeHtml(item._id)}" ${item.status !== 'Pending' ? 'disabled' : ''}>Accept</button><button class="module-primary-action leave-decline" type="button" data-leave-decision="Rejected" data-application-id="${escapeHtml(item._id)}" ${item.status !== 'Pending' ? 'disabled' : ''}>Decline</button></div></article>`).join('') : '<div class="module-record-empty"><strong>No leave applications yet</strong><p>Student submissions will appear here.</p></div>';
+    view.querySelector('#teacherLeaveHistory').innerHTML = teacherApplications.length ? teacherApplications.map(item => `<article class="module-record-item"><div><h3>${leaveDate(item.fromDate)} – ${leaveDate(item.toDate)}</h3><p>${escapeHtml(item.reason)}</p><small>${escapeHtml(item.status)} · Submitted ${leaveDate(item.createdAt)}${item.reviewRemarks ? ` · ${escapeHtml(item.reviewRemarks)}` : ''}</small></div></article>`).join('') : '<p class="module-record-empty">You have not submitted a leave request.</p>';
+  } catch (error) {
+    list.innerHTML = `<p class="module-error">${escapeHtml(error.message || 'Could not load leave applications.')}</p>`;
+  }
+  view.querySelector('#teacherLeaveForm').addEventListener('submit', async event => {
+    event.preventDefault(); const form=event.currentTarget; const button=form.querySelector('[type="submit"]'); const status=view.querySelector('#teacherLeaveFormStatus'); button.disabled=true; status.textContent='Submitting…';
+    try { const result=await requestStudentApi('/api/leave-applications/teacher',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(form)))}); status.textContent=result.message; form.reset(); await renderTeacherLeaveApplications(view); }
+    catch(error){status.textContent=error.message||'Could not submit the leave request.';}
+    finally{button.disabled=false;}
+  });
+  list.querySelectorAll('[data-leave-proof]').forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const preview = button.closest('.leave-application-item')?.querySelector('[data-proof-preview]');
+      if (!preview) return;
+      if (!preview.hidden) { preview.hidden = true; preview.replaceChildren(); if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl); delete preview.dataset.objectUrl; return; }
+      await showLeaveProof(button.dataset.leaveProof, button.dataset.proofName, preview);
+    }
+    catch (error) { showAppToast(error.message); }
+    finally { button.disabled = false; }
+  }));
+  list.querySelectorAll('[data-leave-decision]').forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const remarks = prompt('Add a remark for the student (optional):', '');
+      if (remarks === null) { button.disabled = false; return; }
+      await requestStudentApi(`/api/leave-applications/${encodeURIComponent(button.dataset.applicationId)}/status`, {
+        method: 'PATCH', body: JSON.stringify({ status: button.dataset.leaveDecision, remarks })
+      });
+      await renderTeacherLeaveApplications(view);
+    } catch (error) {
+      button.disabled = false;
+      showAppToast(error.message || 'Could not save your decision.');
+    }
+  }));
+}
+
+async function renderAdminAcceptedLeaveApplications(view) {
+  view.querySelectorAll('[data-proof-preview]').forEach(preview => {
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+  });
+  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">ADMIN WORKSPACE</span><h1>Leave applications</h1><p>Review every student application and accept or reject teacher leave requests.</p></div><span class="module-page-symbol">✓</span></div><section class="module-record-panel"><h2>Student leave applications</h2><div id="acceptedLeaveApplicationsList" class="module-records-list"><p>Loading student applications…</p></div></section><section class="module-record-panel"><h2>Teacher leave requests</h2><div id="teacherLeaveRequestsList" class="module-records-list"><p>Loading teacher requests…</p></div></section>`;
+  const list = view.querySelector('#acceptedLeaveApplicationsList');
+  try {
+    const [{ applications = [] }, { applications: teacherApplications = [] }] = await Promise.all([fetchLeaveApplications(), requestStudentApi('/api/leave-applications/teacher')]);
+    list.innerHTML = applications.length ? applications.map(item => `<article class="module-record-item leave-application-item"><div class="leave-application-copy"><h3>${escapeHtml(item.studentName)} · ${escapeHtml(item.usn)}</h3><p><strong>Section:</strong> ${escapeHtml(item.section)} · <strong>Leave:</strong> ${leaveDate(item.fromDate)} – ${leaveDate(item.toDate)}</p><p>${escapeHtml(item.reason)}</p><small>${escapeHtml(item.status)} · Updated ${leaveDate(item.updatedAt)}${item.reviewRemarks ? ` · Teacher remark: ${escapeHtml(item.reviewRemarks)}` : ''}</small><div class="leave-proof-preview" data-proof-preview hidden></div></div><button class="module-primary-action" type="button" data-leave-proof="${escapeHtml(item._id)}" data-proof-name="${escapeHtml(item.proofName)}">View proof</button></article>`).join('') : '<div class="module-record-empty"><strong>No student leave applications</strong><p>New student submissions will appear here.</p></div>';
+    const teacherList=view.querySelector('#teacherLeaveRequestsList');
+    teacherList.innerHTML=teacherApplications.length?teacherApplications.map(item=>`<article class="module-record-item"><div><h3>${escapeHtml(item.teacherName)} · ${escapeHtml(item.employeeId||'No employee ID')}</h3><p><strong>Leave:</strong> ${leaveDate(item.fromDate)} – ${leaveDate(item.toDate)}</p><p>${escapeHtml(item.reason)}</p><small>${escapeHtml(item.status)}${item.reviewRemarks?` · ${escapeHtml(item.reviewRemarks)}`:''}</small></div><div class="leave-application-actions"><button class="module-primary-action leave-accept" type="button" data-teacher-leave-status="Approved" data-teacher-leave-id="${escapeHtml(item._id)}" ${item.status!=='Pending'?'disabled':''}>Approve</button><button class="module-primary-action leave-decline" type="button" data-teacher-leave-status="Rejected" data-teacher-leave-id="${escapeHtml(item._id)}" ${item.status!=='Pending'?'disabled':''}>Decline</button></div></article>`).join(''):'<p class="module-record-empty">No teacher leave requests yet.</p>';
+  } catch (error) {
+    list.innerHTML = `<p class="module-error">${escapeHtml(error.message || 'Could not load accepted leave applications.')}</p>`;
+  }
+  list.querySelectorAll('[data-leave-proof]').forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const preview = button.closest('.leave-application-item')?.querySelector('[data-proof-preview]');
+      if (!preview) return;
+      if (!preview.hidden) { preview.hidden = true; preview.replaceChildren(); if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl); delete preview.dataset.objectUrl; return; }
+      await showLeaveProof(button.dataset.leaveProof, button.dataset.proofName, preview);
+    } catch (error) { showAppToast(error.message); }
+    finally { button.disabled = false; }
+  }));
+  view.querySelectorAll('[data-teacher-leave-status]').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;try{const remarks=prompt('Add a remark for the teacher (optional):','');if(remarks===null){button.disabled=false;return}await requestStudentApi(`/api/leave-applications/teacher/${encodeURIComponent(button.dataset.teacherLeaveId)}/status`,{method:'PATCH',body:JSON.stringify({status:button.dataset.teacherLeaveStatus,remarks})});await renderAdminAcceptedLeaveApplications(view)}catch(error){button.disabled=false;showAppToast(error.message||'Could not review teacher leave request.')}}));
+}
+
+async function renderMyLeaveApplications() {
+  const list = document.getElementById('myLeaveApplications');
+  if (!list) return;
+  list.querySelectorAll('[data-proof-preview]').forEach(preview => {
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+  });
+  list.innerHTML = '<p>Loading your applications…</p>';
+  try {
+    const { applications = [] } = await fetchLeaveApplications();
+    list.innerHTML = applications.length ? applications.map(item => {
+      const decisionMessage = item.status === 'Approved'
+        ? 'Your leave application has been accepted by your teacher.'
+        : item.status === 'Rejected' ? 'Your leave application has been declined by your teacher.' : '';
+      return `<article class="feature-row"><div class="feature-row-main"><h4>${leaveDate(item.fromDate)} – ${leaveDate(item.toDate)}</h4><p>${escapeHtml(item.reason)}</p><small>${escapeHtml(item.status || 'Pending')} · Section ${escapeHtml(item.section)} · USN ${escapeHtml(item.usn)}</small>${decisionMessage ? `<p class="leave-decision-notice ${item.status === 'Rejected' ? 'is-declined' : ''}" role="status">${decisionMessage}</p>` : ''}${item.reviewRemarks ? `<p class="leave-decision-remark">Teacher remark: ${escapeHtml(item.reviewRemarks)}</p>` : ''}<div class="leave-proof-preview" data-proof-preview hidden></div></div><button class="feature-add" type="button" data-leave-proof="${escapeHtml(item._id)}" data-proof-name="${escapeHtml(item.proofName)}">View proof</button></article>`;
+    }).join('') : '<div class="feature-empty">You have not submitted a leave application yet.</div>';
+    list.querySelectorAll('[data-leave-proof]').forEach(button => button.addEventListener('click', async () => {
+      try {
+        const preview = button.closest('.feature-row')?.querySelector('[data-proof-preview]');
+        if (!preview) return;
+        if (!preview.hidden) { preview.hidden = true; preview.replaceChildren(); if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl); delete preview.dataset.objectUrl; return; }
+        await showLeaveProof(button.dataset.leaveProof, button.dataset.proofName, preview);
+      }
+      catch (error) { showAppToast(error.message); }
+    }));
+  } catch (error) {
+    list.innerHTML = `<p class="module-error">${escapeHtml(error.message || 'Could not load your applications.')}</p>`;
+  }
+}
+
+function startLeaveDecisionNotifications() {
+  let checking = false;
+  const check = async () => {
+    if (checking || document.visibilityState === 'hidden' || getPortalUser()?.role !== 'student') return;
+    checking = true;
+    try {
+      const { applications = [] } = await fetchLeaveApplications();
+      const key = `leaveDecisionStatusSeen:${getPortalUser()?.id || getPortalUser()?.studentId || 'student'}`;
+      let previous = {};
+      try { previous = JSON.parse(sessionStorage.getItem(key) || '{}'); } catch { previous = {}; }
+      const changed = applications.filter(item => ['Approved', 'Rejected'].includes(item.status) && previous[item._id] !== item.status);
+      sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(applications.map(item => [item._id, item.status]))));
+      if (changed.length) {
+        const outcomes = [...new Set(changed.map(item => item.status === 'Approved' ? 'accepted' : 'declined'))];
+        const notice = changed.length === 1
+          ? `Your leave application has been ${outcomes[0]} by your teacher.`
+          : `Your teacher updated ${changed.length} leave applications (${outcomes.join(' and ')}). Open Leave applications to review them.`;
+        showAppToast(notice);
+        if (document.getElementById('myLeaveApplications')) await renderMyLeaveApplications();
+      }
+    } catch (error) {
+      console.warn('Could not check leave application decisions:', error.message);
+    } finally {
+      checking = false;
+    }
+  };
+  void check();
+  window.setInterval(check, 30000);
+}
+
+async function renderPortalNotifications(view) {
+  view.innerHTML = `<div class="module-page-heading notification-page-heading"><div><span class="module-page-eyebrow">PORTAL ACTIVITY</span><h1>Notifications</h1><p>Each update has a title and a separate description of what changed.</p></div><span class="module-page-symbol">◉</span></div><section class="module-record-panel notification-page-panel"><div class="module-record-header"><div><h2>Recent changes</h2><p>Select an update to open its related class or request.</p></div></div><div id="portalNotificationList"><p>Loading notifications…</p></div></section>`;
+  try {
+    const { notifications = [] } = await requestStudentApi('/api/portals/notifications');
+    const list = view.querySelector('#portalNotificationList');
+    list.innerHTML = notifications.length ? `<div class="module-records-list notification-page-list">${notifications.map(item => `<button class="school-support-ticket portal-notification notification-page-item" type="button" data-notification-module="${escapeClassText(item.target?.module || '')}" data-notification-course="${escapeClassText(item.target?.course || '')}" data-notification-section="${escapeClassText(item.target?.section || '')}"><span class="notification-page-copy"><span class="notification-page-heading-row"><strong class="notification-page-title">${escapeClassText(item.title)}</strong><span class="notification-page-change-badge">CHANGE</span></span><span class="notification-page-message"><strong>What changed:</strong> ${escapeClassText(item.message)}</span><small class="notification-page-time">${item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}</small></span><span class="notification-page-arrow" aria-hidden="true">›</span></button>`).join('')}</div>` : '<p class="module-record-empty">No recent notifications.</p>';
+    list.addEventListener('click', event => {
+      const notification = event.target.closest('[data-notification-module]');
+      if (!notification) return;
+      const course = notification.dataset.notificationCourse;
+      const section = notification.dataset.notificationSection;
+      if (course && section) {
+        const cls = classes.find(item => item.label === course || item.id === course);
+        if (cls) { navigateAppView('section-roster', cls.id, section); return; }
+      }
+      const module = notification.dataset.notificationModule;
+      if (module) renderSidebarModule(module);
+    });
+  } catch (error) {
+    view.querySelector('#portalNotificationList').innerHTML = `<p class="module-error">${escapeClassText(error.message)}</p>`;
+  }
+}
+
+async function renderCorrectionRequests(view) {
+  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">STUDENT SERVICES</span><h1>Correction requests</h1><p>Review profile and attendance corrections submitted by students.</p></div><span class="module-page-symbol">✎</span></div><section class="module-record-panel"><div id="correctionRequestList"><p>Loading correction requests…</p></div></section>`;
+  try {
+    const { requests = [] } = await requestStudentApi('/api/portals/admin/corrections');
+    const list = view.querySelector('#correctionRequestList');
+    list.innerHTML = requests.length ? `<div class="module-records-list">${requests.map(item => {
+      const fieldLabel = item.field === 'attendance'
+        ? `Attendance · ${item.attendanceDate ? new Date(item.attendanceDate).toLocaleDateString() : 'Date unavailable'}`
+        : `Profile · ${item.field}`;
+      const requestedValue = escapeClassText(item.requestedValue);
+      const explanation = escapeClassText(item.explanation || 'No explanation provided.');
+      const reviewData = `data-review-correction="${escapeClassText(item._id)}" data-requested-field="${escapeClassText(item.field)}" data-requested-value="${requestedValue}" data-request-explanation="${explanation}" data-student-id="${escapeClassText(item.studentId)}"`;
+      return `<article class="school-support-ticket correction-request-card"><div class="correction-request-copy"><strong>${escapeClassText(fieldLabel)}</strong><p><b>Student ID:</b> ${escapeClassText(item.studentId)}</p><p class="correction-request-value"><b>Requested value (this is applied):</b> ${requestedValue}</p><p class="correction-request-explanation"><b>Explanation (not applied):</b> ${explanation}</p><small>${item.createdAt ? new Date(item.createdAt).toLocaleString() : ''} · ${escapeClassText(item.status)}</small></div>${item.status === 'pending' ? `<div class="teacher-assignment-actions"><button class="btn primary" type="button" ${reviewData} data-next-status="approved">Approve value</button><button class="btn danger" type="button" data-review-correction="${escapeClassText(item._id)}" data-next-status="declined">Decline</button></div>` : ''}</article>`;
+    }).join('')}</div>` : '<p class="module-record-empty">No correction requests yet.</p>';
+    list.addEventListener('click', async event => {
+      const button = event.target.closest('[data-review-correction]');
+      if (!button) return;
+      if (button.dataset.nextStatus === 'approved') {
+        const target = button.dataset.requestedField === 'attendance' ? 'attendance record' : 'official profile';
+        const confirmed = confirm(`Apply this value to the student's ${target}?\n\nStudent ID: ${button.dataset.studentId}\nField: ${button.dataset.requestedField}\nValue that will be saved: ${button.dataset.requestedValue}\n\nStudent explanation (not applied): ${button.dataset.requestExplanation || 'No explanation provided.'}`);
+        if (!confirmed) return;
+      }
+      button.disabled = true;
+      try {
+        const result = await requestStudentApi(`/api/portals/admin/corrections/${encodeURIComponent(button.dataset.reviewCorrection)}`, { method: 'PATCH', body: JSON.stringify({ status: button.dataset.nextStatus }) });
+        showAppToast(result.message);
+        await renderCorrectionRequests(view);
+      } catch (error) {
+        showAppToast(error.message || 'Could not review this request.');
+        button.disabled = false;
+      }
+    });
+  } catch (error) {
+    view.querySelector('#correctionRequestList').innerHTML = `<p class="module-error">${escapeClassText(error.message)}</p>`;
+  }
+}
+
+async function renderStudentSupportQueue(view) {
+  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">STUDENT SERVICES</span><h1>Student support</h1><p>Review and respond to student messages. Responses are saved for the student and staff.</p></div><span class="module-page-symbol">?</span></div><section class="module-record-panel"><div id="studentSupportQueue"><p>Loading student requests…</p></div></section>`;
+  try {
+    const { tickets = [] } = await requestStudentApi('/api/portals/support/tickets');
+    const list = view.querySelector('#studentSupportQueue');
+    list.innerHTML = tickets.length ? `<div class="module-records-list">${tickets.map(ticket => `<article class="school-support-ticket"><div><strong>${escapeClassText(ticket.subject)}</strong><p>${escapeClassText(ticket.requesterName)}${ticket.studentId ? ` · ${escapeClassText(ticket.studentId)}` : ''}${ticket.course ? ` · ${escapeClassText(ticket.course)}-${escapeClassText(ticket.section)}` : ''}</p><p>${escapeClassText(ticket.message)}</p><form data-student-support-ticket data-ticket-id="${escapeClassText(ticket._id)}" class="school-support-form"><label>Status<select name="status"><option value="open" ${ticket.status === 'open' ? 'selected' : ''}>Open</option><option value="in_progress" ${ticket.status === 'in_progress' ? 'selected' : ''}>In progress</option><option value="resolved" ${ticket.status === 'resolved' ? 'selected' : ''}>Resolved</option></select></label><label>Response<textarea name="response" maxlength="2000">${escapeClassText(ticket.response || '')}</textarea></label><button class="btn primary" type="submit">Save response</button></form><small>Received ${ticket.createdAt ? new Date(ticket.createdAt).toLocaleString() : ''}</small></div></article>`).join('')}</div>` : '<p class="module-record-empty">No student support requests yet.</p>';
+    list.addEventListener('submit', async event => {
+      const form = event.target.closest('[data-student-support-ticket]');
+      if (!form) return;
+      event.preventDefault();
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      try {
+        const result = await requestStudentApi(`/api/portals/support/tickets/${encodeURIComponent(form.dataset.ticketId)}`, { method: 'PATCH', body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+        showAppToast(result.message);
+        await renderStudentSupportQueue(view);
+      } catch (error) {
+        showAppToast(error.message || 'Could not save this response.');
+        button.disabled = false;
+      }
+    });
+  } catch (error) {
+    view.querySelector('#studentSupportQueue').innerHTML = `<p class="module-error">${escapeClassText(error.message)}</p>`;
+  }
+}
+
+async function renderRecoveryBin(view) {
+  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">DATA RECOVERY</span><h1>Deleted records</h1><p>Restore records removed from class lists, subjects, timetables, or admin modules.</p></div><span class="module-page-symbol">↶</span></div><section class="module-record-panel"><div id="recoveryItems"><p>Loading deleted records…</p></div></section>`;
+  try {
+    const { items = [] } = await requestStudentApi('/api/campus-data/recovery');
+    const list = view.querySelector('#recoveryItems');
+    list.innerHTML = items.length ? `<div class="module-records-list">${items.map(item => {
+      const value = item.value && typeof item.value === 'object' ? item.value : {};
+      const sourceLabels = {
+        student: `Student · ${value.name || value.full_name || value.studentId || item.recordId}`,
+        'class-section': `Class section · ${value.course || ''} · Section ${value.section || ''}`,
+        'teacher-assignment': `Teacher assignment · ${value.course || ''} ${value.section || ''}`,
+        'timetable-entry': `Timetable · ${value.course || ''} ${value.section || ''} · ${value.day || ''} period ${value.period || ''}`,
+        'module-record': `Module record · ${item.key}`,
+      };
+      const name = sourceLabels[item.source] || value.title || value.name || value.subject || item.objectKey || item.recordId || item.key;
+      const detail = ['module-record', 'student', 'class-section', 'teacher-assignment', 'timetable-entry'].includes(item.source) ? 'Deleted portal record' : `Class data · ${item.key}`;
+      return `<article class="school-support-ticket"><div><strong>${escapeClassText(name)}</strong><p>${escapeClassText(detail)}</p><small>Deleted ${item.deletedAt ? new Date(item.deletedAt).toLocaleString() : ''}</small></div><button class="btn primary" type="button" data-restore-item="${escapeClassText(item._id)}">Restore</button></article>`;
+    }).join('')}</div>` : '<p class="module-record-empty">The recovery bin is empty.</p>';
+    list.addEventListener('click', async event => {
+      const button = event.target.closest('[data-restore-item]');
+      if (!button) return;
+      button.disabled = true;
+      try {
+        const result = await requestStudentApi(`/api/campus-data/recovery/${encodeURIComponent(button.dataset.restoreItem)}/restore`, { method: 'PATCH', body: JSON.stringify({}) });
+        showAppToast(result.message);
+        await renderRecoveryBin(view);
+      } catch (error) {
+        showAppToast(error.message || 'Could not restore this record.');
+        button.disabled = false;
+        return;
+      }
+      try {
+        await syncCampusDataFromMongoDB();
+      } catch (error) {
+        showAppToast(`Record restored, but portal data could not refresh: ${error.message}`);
+      }
+    });
+  } catch (error) {
+    view.querySelector('#recoveryItems').innerHTML = `<p class="module-error">${escapeClassText(error.message)}</p>`;
+  }
+}
+
+async function renderSidebarModule(module) {
   const user = getPortalUser();
   if (!user) return;
   if (module === 'settings' && user.role === 'student') {
@@ -3800,6 +5315,15 @@ function renderSidebarModule(module) {
     'class-management': ['Class Management', 'Manage class rosters and classroom operations.', 'Class directory', 'Choose a class to manage its student profiles and class details.'],
     announcements: ['Announcements', 'Publish important updates for students and teachers.', 'Class announcements', 'Choose a class to review or publish announcements.'],
     reports: ['Reports', 'Review class activity and academic summaries.', 'Reports & insights', 'Choose a class to view available records and reports.'],
+    'leave-applications': ['Leave applications', 'Review student leave requests and supporting documents.', 'Student requests', 'Review the section, USN, leave dates, and uploaded proof.'],
+    'school-management': ['School account', 'Review your school registration and subscription details.', 'School profile', 'View your school code, approval status, and plan.'],
+    'teacher-assignments': ['Teacher management', 'Manage teacher profiles, portal access, classes, and subjects.', 'Teaching access', 'Maintain a teacher directory and assign authorized class and subject combinations.'],
+    'correction-requests': ['Profile corrections', 'Review student requests to update protected record details.', 'Student services', 'Review and resolve student profile correction requests.'],
+    'audit-logs': ['Audit logs', 'Review read-only security and account activity for this school.', 'Data protection', 'Filter events and move through the school audit trail.'],
+    support: ['Support', 'Contact the platform team and follow your support requests.', 'Help desk', 'Send a support request and track its status.'],
+    'student-support': ['Student support', 'Review student messages and save a response for future reference.', 'Student services', 'Track and respond to student support requests.'],
+    notifications: ['Notifications', 'Review recent changes and actionable updates.', 'Portal activity', 'See updates from your classes and portal.'],
+    recovery: ['Recovery', 'Restore deleted class records and module entries.', 'Data recovery', 'Deleted records are retained until restored.'],
     settings: ['Settings', 'Manage campus information and portal preferences.', 'Campus settings', 'Update your institution profile and portal configuration.']
   };
   const info = labels[module];
@@ -3817,8 +5341,55 @@ function renderSidebarModule(module) {
     content.appendChild(view);
   }
   view.hidden = false;
+  if (module === 'leave-applications') {
+    if (user.role === 'teacher') renderTeacherLeaveApplications(view);
+    else if (user.role === 'admin') renderAdminAcceptedLeaveApplications(view);
+    else showAppToast('Leave applications are available to campus staff.');
+    return;
+  }
+  if (module === 'school-management') {
+    view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">SCHOOL ADMINISTRATION</span><h1>School account</h1><p>Your school's tenant identity and current subscription.</p></div><span class="module-page-symbol">▦</span></div><section class="module-record-panel" id="schoolAccountDetails"><p>Loading school account…</p></section>`;
+    try {
+      const { school } = await requestStudentApi('/api/schools/mine');
+      const card = view.querySelector('#schoolAccountDetails');
+      card.innerHTML = `<article class="school-account-summary"><div><span class="section-eyebrow">REGISTERED SCHOOL</span><h2>${escapeHtml(school.name)}</h2><p>School code: <strong>${escapeHtml(school.slug)}</strong></p></div><span class="school-status-pill ${school.status}">${escapeHtml(school.status)}</span></article><div class="school-account-facts"><div><small>Plan</small><strong>${escapeHtml(school.subscription?.plan || 'trial')}</strong></div><div><small>Subscription</small><strong>${escapeHtml(school.subscription?.status || 'trial')}</strong></div><div><small>Renewal date</small><strong>${school.subscription?.renewalDate ? escapeHtml(new Date(school.subscription.renewalDate).toLocaleDateString()) : 'Not set'}</strong></div></div><p class="settings-help">Use your school code when signing in if the platform has multiple active schools. Contact platform support for registration or subscription changes.</p>`;
+    } catch (error) { view.querySelector('#schoolAccountDetails').innerHTML = `<p class="module-error">${escapeHtml(error.message)}</p>`; }
+    return;
+  }
+  if (module === 'support') {
+    renderSchoolSupport(view);
+    return;
+  }
+  if (module === 'student-support') {
+    await renderStudentSupportQueue(view);
+    return;
+  }
+  if (module === 'notifications') {
+    await renderPortalNotifications(view);
+    return;
+  }
+  if (module === 'recovery') {
+    await renderRecoveryBin(view);
+    return;
+  }
+  if (module === 'teacher-assignments') {
+    await renderTeacherAssignments(view);
+    return;
+  }
+  if (module === 'correction-requests') {
+    await renderCorrectionRequests(view);
+    return;
+  }
+  if (module === 'audit-logs') {
+    await renderAuditLogs(view);
+    return;
+  }
   // Students opens only the student list, not the class dashboard.
   if (module === 'students') {
+    if (user.role === 'admin') {
+      navigateAppView('all-classes');
+      return;
+    }
     renderStudentsList(view);
     return;
   }
@@ -4035,423 +5606,270 @@ function renderSidebarModule(module) {
   view.querySelectorAll('[data-module-class]').forEach(card => card.addEventListener('click', async () => {
     const cls = classes.find(item => item.id === card.dataset.moduleClass);
     if (!cls) return;
-    if (module === 'class-management') { view.hidden = true; showClassDashboard(cls.id); openClassModal(cls.id, cls.label); return; }
+    if (module === 'class-management') { view.hidden = true; if (getPortalUser()?.role === 'admin') navigateAppView('sections', cls.id); else { showClassDashboard(cls.id); openClassModal(cls.id, cls.label); } return; }
     if (module === 'subjects') { view.hidden = true; showClassDashboard(cls.id); openSubjectsModal(); return; }
     renderModuleRecordsPage(module, cls);
   }));
 }
 
-async function renderStudentsList(view) {
-  view.hidden = false;
+async function renderTeacherAssignments(view) {
+  const defaultSubjects = ['English', 'Mathematics', 'Science', 'Social Science', 'Hindi', 'Computer Science'];
+  const allConfiguredSubjects = [...new Set([
+    ...defaultSubjects,
+    ...Object.values(loadSubjects()).flat().map(s => s === 'Mathematices' ? 'Mathematics' : s)
+  ])];
 
   view.innerHTML = `
-    <div class="module-page-heading">
-      <div>
-        <span class="module-page-eyebrow">STUDENT MANAGEMENT</span>
-        <h1>Students</h1>
-        <p>Browse, edit and manage students class by class.</p>
-      </div>
-      <span class="module-page-symbol">♙</span>
-    </div>
-
-    <div class="student-list-panel">
-      <div class="student-list-toolbar">
-        <div>
-          <h2>Student directory</h2>
-          <p id="studentCount">Loading students...</p>
-        </div>
-        <input id="studentSearch" class="student-search"
-          type="search" placeholder="Search students or classes">
-      </div>
-
-      <div id="studentEditor" hidden></div>
-
-      <div id="studentListStatus" class="student-list-status" role="status">
-        Loading student records...
-      </div>
-
-      <div id="studentClassCards" class="student-class-grid"></div>
-    </div>
-  `;
-
-  const status = view.querySelector("#studentListStatus");
-  const cards = view.querySelector("#studentClassCards");
-  const count = view.querySelector("#studentCount");
-  const search = view.querySelector("#studentSearch");
-  const editor = view.querySelector("#studentEditor");
-
-  let students = [];
-
-  function escapeHTML(value) {
-    return String(value ?? "").replace(/[&<>"']/g, character => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;"
-    })[character]);
-  }
-
-  async function api(url, options = {}) {
-    const token = sessionStorage.getItem("authToken");
-
-    if (!token) {
-      throw new Error("Your session has expired. Please sign in again.");
-    }
-
-    const response = await fetch(url, {
-      ...options,
-      headers: {
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        Authorization: `Bearer ${token}`,
-        ...options.headers
-      }
-    });
-
-    const data = await response.json().catch(() => ({}));
-
-    if (response.status === 401) {
-      expirePortalSession();
-      throw new Error("Your session has expired. Please sign in again.");
-    }
-
-    if (!response.ok) {
-      throw new Error(data.message || "The request failed.");
-    }
-
-    return data;
-  }
-
-  function renderRows() {
-    const query = search.value.trim().toLowerCase();
-
-    const filtered = students.filter(student =>
-      [
-        student.studentId,
-        student.name,
-        student.email,
-        student.course
-      ].some(value =>
-        String(value ?? "").toLowerCase().includes(query)
-      )
-    );
-
-    count.textContent =
-      `${students.length} ${students.length === 1 ? "student" : "students"}`;
-
-    if (students.length === 0) {
-      status.hidden = false;
-      status.textContent =
-        "No students found. Add students through their class workspace.";
-      cards.innerHTML = "";
-      return;
-    }
-
-    const classNames = [
-      "Nursery", "LKG", "UKG",
-      ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)
-    ];
-
-    const groups = classNames.map(className => ({
-      className,
-      students: filtered.filter(student => student.course === className)
-    }));
-
-    // Include existing records whose class names haven't been standardized yet.
-    const otherClasses = [...new Set(
-      filtered
-        .map(student => student.course || "Unassigned")
-        .filter(course => !classNames.includes(course))
-    )];
-
-    otherClasses.forEach(className => {
-      groups.push({
-        className,
-        students: filtered.filter(student =>
-          (student.course || "Unassigned") === className
-        )
-      });
-    });
-
-    const visibleGroups = groups.filter(group =>
-      group.students.length > 0 ||
-      (!query && classNames.includes(group.className))
-    );
-
-    status.hidden = true;
-
-    cards.innerHTML = visibleGroups.map(group => `
-      <section class="student-class-card">
-        <div class="student-class-card-header">
-          <div>
-            <span class="student-class-eyebrow">CLASS DIRECTORY</span>
-            <h3>${escapeHTML(group.className)}</h3>
+    <div class="module-page-heading"><div><span class="module-page-eyebrow">TEACHER MANAGEMENT</span><h1>Teacher management</h1><p>Manage teacher profiles, portal access, multi-subject specializations, and 1-to-1 class teacher roles.</p></div><span class="module-page-symbol">♙</span></div>
+    <section class="module-record-panel">
+      <h2 id="teacherProfileHeading">Add teacher</h2>
+      <form id="teacherProfileForm" class="teacher-profile-form">
+        <input type="hidden" name="originalEmail">
+        <div class="teacher-profile-grid">
+          <label>Full name<input name="name" required maxlength="100"></label>
+          <label>Email address<input name="email" type="email" required maxlength="254"></label>
+          <label>Employee ID (Default)<input name="employeeId" maxlength="40" required></label>
+          <label>Phone number<input name="phone" maxlength="30"></label>
+          <label>Qualification<input name="qualification" maxlength="160" placeholder="B.Ed., M.Sc."></label>
+          <label>Joining date<input name="joiningDate" type="date"></label>
+          <label>Portal access<select name="accountStatus"><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+          <label class="teacher-profile-password">Initial password / reset password<input name="password" type="password" minlength="12" autocomplete="new-password" placeholder="At least 12 characters"></label>
+          <div class="teacher-profile-password">
+            <span style="display:block;font-size:12px;font-weight:700;color:#636c7d;margin-bottom:8px;">Subjects teacher can teach (select multiple or add custom)</span>
+            <div id="teacherSubjectCheckboxes" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+              ${allConfiguredSubjects.map(sub => `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #dce6f2;border-radius:8px;background:#f8fbff;font-weight:600;cursor:pointer;"><input type="checkbox" name="specSubject" value="${escapeHtml(sub)}" style="width:auto;"> ${escapeHtml(sub)}</label>`).join('')}
+            </div>
+            <div style="display:flex;gap:8px;max-width:420px;">
+              <input type="text" id="customTeacherSubjectInput" placeholder="Other subject not in list..." style="flex:1;">
+              <button type="button" class="btn ghost" id="addCustomTeacherSubjectBtn">+ Add</button>
+            </div>
           </div>
-          <span class="student-class-count">
-            ${group.students.length}
-            ${group.students.length === 1 ? "student" : "students"}
-          </span>
         </div>
-
-        ${
-          group.students.length
-            ? `<div class="student-class-records">
-                ${group.students.map(student => `
-                  <article class="student-record">
-                    <div class="student-avatar">
-                      ${escapeHTML((student.name || "?").slice(0, 1).toUpperCase())}
-                    </div>
-
-                    <div class="student-record-details">
-                      <strong>${escapeHTML(student.name)}</strong>
-                      <span>${escapeHTML(student.studentId)}</span>
-                      <span>${escapeHTML(student.email)}</span>
-                    </div>
-
-                    <div class="student-row-actions">
-                      <button type="button"
-                        class="student-edit-button"
-                        data-edit-student="${escapeHTML(student._id)}">
-                        Edit
-                      </button>
-                      <button type="button"
-                        class="student-delete-button"
-                        data-delete-student="${escapeHTML(student._id)}">
-                        Delete
-                      </button>
-                    </div>
-                  </article>
-                `).join("")}
-              </div>`
-            : `<p class="student-class-empty">No students in this class yet.</p>`
-        }
-      </section>
-    `).join("");
-
-    if (query && filtered.length === 0) {
-      cards.innerHTML = "";
-      status.hidden = false;
-      status.textContent = "No students or classes match your search.";
-    }
-  }
-
-  async function loadStudents() {
-    status.hidden = false;
-    status.textContent = "Loading student records...";
-
-    try {
-      const data = await api("/api/students");
-      const records = Array.isArray(data) ? data : data.students || [];
-      students = records.filter(student => student.status !== "leaved");
-      renderRows();
-    } catch (error) {
-      status.hidden = false;
-      status.textContent = error.message;
-      cards.innerHTML = "";
-      count.textContent = "Unable to load students";
-    }
-  }
-
-  function showEditor(student = null) {
-    editor.hidden = false;
-    const availableClasses = [
-      "Nursery", "LKG", "UKG",
-      ...Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`)
-    ];
-    if (student?.course && !availableClasses.includes(student.course)) {
-      availableClasses.unshift(student.course);
-    }
-
-    editor.innerHTML = `
-      <form id="studentEditorForm" class="student-editor-form">
-        <h3>${student ? "Edit student" : "Add student"}</h3>
-
-        <div class="student-editor-grid">
-          <label>Student ID
-            <input name="studentId" required maxlength="40"
-              value="${escapeHTML(student?.studentId || "")}">
-          </label>
-          <label>Full name
-            <input name="name" required maxlength="100"
-              value="${escapeHTML(student?.name || "")}">
-          </label>
-          <label>Email
-            <input name="email" required type="email" maxlength="150"
-              value="${escapeHTML(student?.email || "")}">
-          </label>
-          <label>Class
-            <select name="course" required>
-              ${availableClasses.map(className => `
-                <option value="${escapeHTML(className)}"
-                  ${student?.course === className ? "selected" : ""}>
-                  ${escapeHTML(className)}
-                </option>
-              `).join("")}
-            </select>
-          </label>
-        </div>
-
-        <p id="studentEditorError" class="student-list-status error"
-          role="alert" hidden></p>
-
-        <div class="student-editor-actions">
-          <button type="button" id="cancelStudentEdit"
-            class="student-edit-button">Cancel</button>
-          <button type="submit" class="module-primary-action">
-            ${student ? "Save changes" : "Add student"}
-          </button>
-        </div>
+        <div class="module-record-actions"><button class="btn primary" type="submit">Save teacher</button><button class="btn ghost" type="button" data-cancel-teacher-edit hidden>Cancel edit</button></div>
+        <p id="teacherProfileStatus" role="status"></p>
       </form>
-    `;
-    const editorForm = editor.querySelector('form');
-    editor.querySelector("#cancelStudentEdit").addEventListener("click", () => {
-      editor.hidden = true;
-      editor.innerHTML = "";
-    });
+    </section>
+    <section class="module-record-panel"><div class="module-section-heading"><div><h2>Teacher directory</h2><p>Search by name, employee ID, email, or subject.</p></div><input id="teacherDirectorySearch" type="search" placeholder="Search teachers" aria-label="Search teachers"></div><div id="teacherDirectoryList"><p>Loading teachers…</p></div></section>
+    <section class="module-record-panel">
+      <h2>Class and subject assignment</h2>
+      <form id="teacherAssignmentForm" class="school-support-form">
+        <label>Active teacher<select name="teacherId" required><option value="">Choose a teacher</option></select></label>
+        <div class="school-account-facts">
+          <label>Class<select name="course" required>${classes.map(item => `<option value="${escapeHtml(item.label)}">${escapeHtml(item.label)}</option>`).join('')}</select></label>
+          <label>Section<select name="section" required></select></label>
+        </div>
+        <label>Subjects for this section (comma separated)<input name="subjects" maxlength="1200" placeholder="Auto-filled from teacher's subjects or edit here"></label>
+        <label class="teacher-class-lead"><input name="isClassTeacher" type="checkbox" value="true"> Class teacher for this section (strict 1-to-1: one teacher per class, one class per teacher)</label>
+        <p id="classTeacherRuleHint" style="margin:0;font-size:12px;color:#71809a;"></p>
+        <button class="btn primary" type="submit">Save assignment</button>
+        <p id="teacherAssignmentStatus" role="status"></p>
+      </form>
+    </section>
+    <section class="module-record-panel"><h2>Current assignments, workload, timetable, and history</h2><div id="teacherAssignmentList"><p>Loading assignments…</p></div></section>`;
 
-    editorForm.addEventListener("submit", async event => {
-      event.preventDefault();
+  const profileForm = view.querySelector('#teacherProfileForm');
+  const profileStatus = view.querySelector('#teacherProfileStatus');
+  const profileHeading = view.querySelector('#teacherProfileHeading');
+  const cancelEdit = view.querySelector('[data-cancel-teacher-edit]');
+  const subjectBoxContainer = view.querySelector('#teacherSubjectCheckboxes');
+  profileForm.elements.password.required = true;
+  const directory = view.querySelector('#teacherDirectoryList');
+  const directorySearch = view.querySelector('#teacherDirectorySearch');
+  const form = view.querySelector('#teacherAssignmentForm');
+  const status = view.querySelector('#teacherAssignmentStatus');
+  const ruleHint = view.querySelector('#classTeacherRuleHint');
+  const list = view.querySelector('#teacherAssignmentList');
+  const assignmentSectionSelect = form.elements.section;
+  const assignmentSubmit = form.querySelector('[type="submit"]');
 
-      const form = event.currentTarget;
-      const errorBox = editor.querySelector("#studentEditorError");
-      const submit = form.querySelector('[type="submit"]');
-      const formData = new FormData(form);
-
-      const payload = {
-        studentId: formData.get("studentId").trim(),
-        name: formData.get("name").trim(),
-        email: formData.get("email").trim(),
-        course: formData.get("course").trim()
-      };
-
-      submit.disabled = true;
-      errorBox.hidden = true;
-
-      try {
-        const result = await api(
-          student
-            ? `/api/students/${encodeURIComponent(student._id)}`
-            : "/api/students",
-          {
-            method: student ? "PUT" : "POST",
-            body: JSON.stringify(payload)
-          }
-        );
-
-        const rosterRecord = mongoStudentToRosterRecord(result.student);
-        const rosterStudents = loadAllStudents().filter(item =>
-          item._mongoId !== result.student._id &&
-          (!student || String(item.id) !== String(student.studentId))
-        );
-        rosterStudents.push(rosterRecord);
-        saveAllStudents(rosterStudents);
-
-        editor.hidden = true;
-        editor.innerHTML = "";
-        await loadStudents();
-      } catch (error) {
-        errorBox.textContent = error.message;
-        errorBox.hidden = false;
-      } finally {
-        submit.disabled = false;
-      }
-    });
-
-    editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const [teachersResult, assignmentsResult] = await Promise.allSettled([
+    requestStudentApi('/api/auth/teacher-accounts'),
+    requestStudentApi('/api/teacher-assignments')
+  ]);
+  if (teachersResult.status !== 'fulfilled' || assignmentsResult.status !== 'fulfilled') {
+    const error = teachersResult.reason || assignmentsResult.reason;
+    list.innerHTML = `<p class="module-error">${escapeHtml(error.message || 'Could not load teaching assignments.')}</p>`;
+    return;
   }
-
-  search.addEventListener("input", renderRows);
-
-  cards.addEventListener("click", async event => {
-    const editButton = event.target.closest("[data-edit-student]");
-    const deleteButton = event.target.closest("[data-delete-student]");
-
-    if (editButton) {
-      const student = students.find(item => item._id === editButton.dataset.editStudent);
-      if (student) showEditor(student);
-      return;
+  let teachers = teachersResult.value.accounts || [];
+  const teacherSelect = form.elements.teacherId;
+  let assignments = assignmentsResult.value.assignments || [];
+  const teacherHistory = assignmentsResult.value.teacherHistory || {};
+  const loadAssignmentSections = async () => {
+    const course = classes.find(item => item.label === form.elements.course.value);
+    if (!course) return;
+    assignmentSubmit.disabled = true;
+    assignmentSectionSelect.replaceChildren();
+    try {
+      await populateClassSectionSelect(assignmentSectionSelect, course.id);
+      status.textContent = '';
+    } catch (error) {
+      status.textContent = error.message || 'Could not load sections for this class.';
+    } finally {
+      assignmentSubmit.disabled = !assignmentSectionSelect.value;
     }
+  };
+  await loadAssignmentSections();
 
-    if (deleteButton) {
-      const student = students.find(item => item._id === deleteButton.dataset.deleteStudent);
-      if (!student) return;
+  const computeNextEmployeeId = () => {
+    const maxNum = teachers.reduce((max, t) => {
+      const m = /^ID_(\d+)$/i.exec(String(t.employeeId || '').trim());
+      const n = m ? parseInt(m[1], 10) : 0;
+      return n > max ? n : max;
+    }, 0);
+    return `ID_${maxNum + 1}`;
+  };
 
-      if (!confirm(`Delete student "${student.name}"? This cannot be undone.`)) {
-        return;
+  const setCheckedSubjects = (subjectNames = []) => {
+    const normalized = subjectNames.map(s => s.trim()).filter(Boolean);
+    normalized.forEach(name => {
+      const exists = [...subjectBoxContainer.querySelectorAll('input[name="specSubject"]')].some(cb => cb.value.toLowerCase() === name.toLowerCase());
+      if (!exists) {
+        const lbl = document.createElement('label');
+        lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid #dce6f2;border-radius:8px;background:#f8fbff;font-weight:600;cursor:pointer;';
+        lbl.innerHTML = `<input type="checkbox" name="specSubject" value="${escapeHtml(name)}" style="width:auto;" checked> ${escapeHtml(name)}`;
+        subjectBoxContainer.appendChild(lbl);
       }
+    });
+    subjectBoxContainer.querySelectorAll('input[name="specSubject"]').forEach(cb => {
+      cb.checked = normalized.some(n => n.toLowerCase() === cb.value.toLowerCase());
+    });
+  };
 
-      try {
-        await api(`/api/students/${encodeURIComponent(student._id)}`, {
-          method: "DELETE"
-        });
-        saveAllStudents(
-          loadAllStudents().filter(item => item._mongoId !== student._id)
-        );
-        await loadStudents();
-      } catch (error) {
-        status.hidden = false;
-        status.textContent = error.message;
-      }
-    }
+  view.querySelector('#addCustomTeacherSubjectBtn').addEventListener('click', () => {
+    const input = view.querySelector('#customTeacherSubjectInput');
+    const val = input.value.trim();
+    if (!val) return;
+    const current = [...subjectBoxContainer.querySelectorAll('input[name="specSubject"]:checked')].map(cb => cb.value);
+    setCheckedSubjects([...current, val]);
+    input.value = '';
   });
 
-  await loadStudents();
-}
+  const updateClassTeacherEligibility = () => {
+    const selectedTeacherId = teacherSelect.value;
+    const selectedCourse = form.elements.course.value;
+    const selectedSection = form.elements.section.value;
+    const leadCheckbox = form.elements.isClassTeacher;
 
-async function renderModuleRecordsPage(module, cls) {
-  const view = document.getElementById('sidebarModuleView');
-  if (!view) return;
-  const info = {
-    assignments: ['Assignments', 'Post and manage classwork'], marks: ['Marks & Assessment', 'Record assessment results and review progress'], fees: ['Fees', 'Track dues and payment status'], announcements: ['Announcements', 'Publish class updates'], reports: ['Reports', 'Review saved class records'], 'class-management': ['Class Management', 'Manage classroom operations']
-  }[module] || ['Workspace', 'Manage class records'];
-  const token = sessionStorage.getItem('authToken');
-  view.hidden = false;
-  view.innerHTML = `<div class="module-page-heading"><div><span class="module-page-eyebrow">${escapeHtml(cls.label)} WORKSPACE</span><h1>${escapeHtml(info[0])}</h1><p>${escapeHtml(info[1])}</p></div><span class="module-page-symbol">▦</span></div>
-  <button type="button" class="module-back-button" id="moduleBackToClasses">← Choose another class</button>
-  <section class="module-record-panel"><div class="module-record-header"><div><h2>${escapeHtml(cls.label)} records</h2><p>Records are saved in MongoDB and shared with authorized portal users.</p></div><button class="module-primary-action" id="showModuleRecordForm" type="button">＋ Add record</button></div>
-  <form id="moduleRecordForm" class="module-record-form" hidden><div class="module-record-form-grid"><label>Title *<input name="title" required maxlength="140" placeholder="Enter title"></label><label>Status<select name="status"><option>Active</option><option>Pending</option><option>Completed</option><option>Paid</option><option>Unpaid</option><option>Published</option></select></label><label>Date<input name="date" type="date"></label><label>Amount (optional)<input name="amount" type="number" min="0" step="0.01" placeholder="0.00"></label><label class="module-record-full">Details<textarea name="details" rows="3" maxlength="2000" placeholder="Add useful details"></textarea></label></div><div class="module-record-actions"><button type="button" class="settings-reset-btn" id="cancelModuleRecord">Cancel</button><button type="submit" class="settings-save-btn">Save to MongoDB</button></div><p id="moduleRecordStatus" role="status"></p></form><div id="moduleRecordsList" class="module-records-list"><p>Loading records…</p></div></section>`;
-  document.getElementById('moduleBackToClasses')?.addEventListener('click', () => renderSidebarModule(module));
-  const form = document.getElementById('moduleRecordForm');
-  document.getElementById('showModuleRecordForm')?.addEventListener('click', () => { form.hidden = !form.hidden; });
-  document.getElementById('cancelModuleRecord')?.addEventListener('click', () => { form.reset(); form.hidden = true; });
-  const list = document.getElementById('moduleRecordsList');
-  async function loadRecords() {
-    if (!token) { list.innerHTML = '<p class="module-error">Your session expired. Sign in again to continue.</p>'; return; }
-    try {
-      const response = await fetch(`/api/module-records?module=${encodeURIComponent(module)}&classId=${encodeURIComponent(cls.id)}`, { headers: { Authorization: `Bearer ${token}` } });
-      const data = await response.json().catch(() => ({}));
-      if (response.status === 401) { expirePortalSession(); throw new Error('Your session expired. Sign in again to continue.'); }
-      if (!response.ok) throw new Error(data.message || 'Could not load records.');
-      if (!data.records?.length) { list.innerHTML = '<div class="module-record-empty"><strong>No records yet</strong><p>Add the first record for this class using the button above.</p></div>'; return; }
-      list.innerHTML = data.records.map(record => `<article class="module-record-item"><div><h3>${escapeHtml(record.title)}</h3><p>${escapeHtml(record.details || 'No details added.')}</p><small>${escapeHtml(record.date || new Date(record.createdAt).toLocaleDateString())} · ${escapeHtml(record.status || 'Active')}${record.amount != null ? ` · ₹${Number(record.amount).toLocaleString('en-IN')}` : ''}</small></div><button type="button" class="module-delete-record" data-delete-record="${record._id}" aria-label="Delete ${escapeHtml(record.title)}">Delete</button></article>`).join('');
-      list.querySelectorAll('[data-delete-record]').forEach(btn => btn.addEventListener('click', async () => {
-        if (!confirm('Delete this record permanently?')) return;
-        const response = await fetch(`/api/module-records/${encodeURIComponent(btn.dataset.deleteRecord)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) { alert(result.message || 'Could not delete record.'); return; }
-        loadRecords();
-      }));
-    } catch (error) { list.innerHTML = `<p class="module-error">${escapeHtml(error.message || 'Could not load records.')}</p>`; }
-  }
-  form.addEventListener('submit', async event => {
+    const sectionLead = assignments.find(a => a.course === selectedCourse && a.section === selectedSection && a.isClassTeacher);
+    const teacherLead = assignments.find(a => String(a.teacherId) === String(selectedTeacherId) && a.isClassTeacher);
+
+    if (sectionLead && String(sectionLead.teacherId) !== String(selectedTeacherId)) {
+      leadCheckbox.checked = false;
+      leadCheckbox.disabled = true;
+      ruleHint.textContent = `Locked: ${selectedCourse}-${selectedSection} already has ${sectionLead.teacher?.name || 'a teacher'} as class teacher.`;
+      ruleHint.style.color = '#b91c1c';
+    } else if (teacherLead && (teacherLead.course !== selectedCourse || teacherLead.section !== selectedSection)) {
+      leadCheckbox.checked = false;
+      leadCheckbox.disabled = true;
+      ruleHint.textContent = `Locked: ${teacherLead.teacher?.name || 'This teacher'} is already class teacher of ${teacherLead.course}-${teacherLead.section}.`;
+      ruleHint.style.color = '#b91c1c';
+    } else {
+      leadCheckbox.disabled = false;
+      ruleHint.textContent = 'Available: Neither this class-section nor this teacher has another class teacher role.';
+      ruleHint.style.color = '#15803d';
+    }
+  };
+
+  teacherSelect.addEventListener('change', () => {
+    const t = teachers.find(item => String(item._id) === String(teacherSelect.value));
+    if (t?.specialization && !form.elements.subjects.value.trim()) {
+      form.elements.subjects.value = t.specialization;
+    }
+    updateClassTeacherEligibility();
+  });
+  form.elements.course.addEventListener('change', async () => {
+    await loadAssignmentSections();
+    updateClassTeacherEligibility();
+  });
+  form.elements.section.addEventListener('change', updateClassTeacherEligibility);
+
+  const fillTeacherSelect = () => {
+    teacherSelect.innerHTML = '<option value="">Choose a teacher</option>' + teachers.filter(item => (item.accountStatus || 'active') === 'active').map(teacher => `<option value="${escapeHtml(teacher._id)}">${escapeHtml(teacher.name)} · ${escapeHtml(teacher.employeeId || teacher.email)}</option>`).join('');
+    updateClassTeacherEligibility();
+  };
+  fillTeacherSelect();
+
+  const resetProfileForm = () => {
+    profileForm.reset();
+    profileForm.elements.originalEmail.value = '';
+    profileForm.elements.employeeId.value = computeNextEmployeeId();
+    setCheckedSubjects([]);
+    profileForm.elements.password.required = true;
+    profileHeading.textContent = 'Add teacher';
+    profileForm.querySelector('[type="submit"]').textContent = 'Save teacher';
+    cancelEdit.hidden = true;
+    profileStatus.textContent = '';
+  };
+  profileForm.elements.employeeId.value = computeNextEmployeeId();
+
+  const drawDirectory = () => {
+    const query = directorySearch.value.trim().toLowerCase();
+    const filtered = teachers.filter(teacher => {
+      const assigned = assignments.filter(item => String(item.teacherId) === String(teacher._id));
+      const searchable = [teacher.name, teacher.employeeId, teacher.email, teacher.specialization, teacher.qualification, ...assigned.flatMap(item => item.subjects || [])].join(' ').toLowerCase();
+      return !query || searchable.includes(query);
+    });
+    directory.innerHTML = filtered.length ? `<div class="teacher-directory-list">${filtered.map(teacher => { const assigned=assignments.filter(item=>String(item.teacherId)===String(teacher._id)); const subjectCount=new Set(assigned.flatMap(item=>item.subjects||[])).size; const timetableCount=new Set(assigned.flatMap(item=>item.timetable||[]).map(item=>String(item._id))).size; const events=teacherHistory[String(teacher._id)]||[]; return `<article class="teacher-directory-card"><div class="teacher-directory-main"><div class="teacher-directory-heading"><strong>${escapeHtml(teacher.name)}</strong><span class="support-ticket-status ${(teacher.accountStatus||'active')}">${escapeHtml(teacher.accountStatus||'active')}</span></div><p>${escapeHtml(teacher.employeeId||'No employee ID')} · ${escapeHtml(teacher.email)}</p><small>${escapeHtml(teacher.phone||'No phone')} · ${escapeHtml(teacher.qualification||'Qualification not set')} · ${escapeHtml(teacher.specialization||'Specialization not set')}</small><small>${teacher.joiningDate?`Joined ${new Date(teacher.joiningDate).toLocaleDateString()}`:'Joining date not set'} · ${assigned.length} section${assigned.length===1?'':'s'} · ${subjectCount} subject${subjectCount===1?'':'s'} · ${timetableCount} timetable period${timetableCount===1?'':'s'}</small><small>${assigned.map(item=>`${escapeHtml(item.course)}-${escapeHtml(item.section)}${item.isClassTeacher?' (Class teacher)':''}`).join(' · ')||'No sections assigned'}</small>${events.length?`<details><summary>Assignment history (${events.length})</summary><ul>${events.map(item=>`<li>${new Date(item.createdAt).toLocaleString()} · ${escapeHtml(item.course)}-${escapeHtml(item.section)} · ${escapeHtml(item.details||item.action)}</li>`).join('')}</ul></details>`:''}</div><div class="teacher-directory-actions"><button class="btn ghost" type="button" data-edit-teacher="${escapeHtml(teacher._id)}">Edit profile / reset password</button><button class="btn ${teacher.accountStatus==='inactive'?'primary':'danger'}" type="button" data-toggle-teacher="${escapeHtml(teacher._id)}" data-next-status="${teacher.accountStatus==='inactive'?'active':'inactive'}">${teacher.accountStatus==='inactive'?'Activate':'Deactivate'}</button></div></article>`;}).join('')}</div>` : '<p class="module-record-empty">No teachers match this search.</p>';
+  };
+  const draw = () => {
+    fillTeacherSelect();
+    drawDirectory();
+    list.innerHTML = assignments.length ? `<div class="teacher-assignment-list">${assignments.map(item => `<article class="school-support-ticket"><div><strong>${escapeHtml(item.teacher?.name||'Teacher')} · ${escapeHtml(item.course)}-${escapeHtml(item.section)}${item.isClassTeacher?' · Class teacher':''}</strong><p>${escapeHtml(item.teacher?.employeeId||item.teacher?.email||'')}</p><small>${escapeHtml((item.subjects||[]).join(', ')||'Class teacher / general section access')} · ${escapeHtml(item.timetable?.length||0)} timetable periods</small>${item.timetable?.length?`<details><summary>View timetable</summary><ul>${item.timetable.map(slot=>`<li>${escapeHtml(slot.day)} · Period ${escapeHtml(slot.period)} · ${escapeHtml(slot.subjectCode)} · ${escapeHtml(slot.startTime)}–${escapeHtml(slot.endTime)} · ${escapeHtml(slot.room||'Room not set')}</li>`).join('')}</ul></details>`:''}${item.history?.length?`<details><summary>Assignment history</summary><ul>${item.history.map(change=>`<li>${new Date(change.createdAt).toLocaleString()} · ${escapeHtml(change.details||change.action)}</li>`).join('')}</ul></details>`:''}</div><button class="btn ghost" type="button" data-remove-teacher-assignment="${escapeHtml(item._id)}">Remove</button></article>`).join('')}</div>` : '<p class="module-record-empty">No teacher assignments yet.</p>';
+  };
+  draw();
+  directorySearch.addEventListener('input', drawDirectory);
+  profileForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const status = document.getElementById('moduleRecordStatus');
-    const submit = form.querySelector('[type="submit"]');
-    const body = Object.fromEntries(new FormData(form).entries());
-    Object.assign(body, { module, classId: cls.id, className: cls.label });
-    if (body.amount === '') body.amount = null;
-    submit.disabled = true; status.textContent = 'Saving…';
+    const submit = profileForm.querySelector('[type="submit"]'); submit.disabled = true; profileStatus.textContent = 'Saving teacher profile…';
+    const values = Object.fromEntries(new FormData(profileForm));
+    delete values.specSubject;
+    const selectedSpecs = [...subjectBoxContainer.querySelectorAll('input[name="specSubject"]:checked')].map(cb => cb.value);
+    values.specialization = selectedSpecs.join(', ');
+    if (!values.password) delete values.password;
     try {
-      const response = await fetch('/api/module-records', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
-      const data = await response.json().catch(() => ({}));
-      if (response.status === 401) { expirePortalSession(); throw new Error('Your session expired. Sign in again.'); }
-      if (!response.ok) throw new Error(data.message || 'Could not save record.');
-      form.reset(); form.hidden = true; status.textContent = ''; await loadRecords();
-    } catch (error) { status.textContent = error.message || 'Could not save record.'; status.classList.add('module-error'); }
+      const result = await requestStudentApi('/api/auth/teacher-accounts', { method: 'POST', body: JSON.stringify(values) });
+      const refreshed = await requestStudentApi('/api/auth/teacher-accounts'); teachers = refreshed.accounts || [];
+      const freshAssignments = await requestStudentApi('/api/teacher-assignments'); assignments = freshAssignments.assignments || [];
+      resetProfileForm();
+      profileStatus.textContent = result.message || 'Teacher profile saved.';
+      draw();
+    } catch (error) { profileStatus.textContent = error.message || 'Could not save teacher profile.'; }
     finally { submit.disabled = false; }
   });
-  await loadRecords();
+  cancelEdit.addEventListener('click', resetProfileForm);
+  directory.addEventListener('click', async event => {
+    const edit = event.target.closest('[data-edit-teacher]');
+    const toggle = event.target.closest('[data-toggle-teacher]');
+    if (edit) {
+      const teacher = teachers.find(item => String(item._id) === edit.dataset.editTeacher); if (!teacher) return;
+      for (const key of ['name','email','employeeId','phone','qualification','accountStatus']) profileForm.elements[key].value = teacher[key] || (key==='accountStatus'?'active':'');
+      setCheckedSubjects(String(teacher.specialization || '').split(',').map(s => s.trim()).filter(Boolean));
+      profileForm.elements.joiningDate.value = teacher.joiningDate ? String(teacher.joiningDate).slice(0,10) : '';
+      profileForm.elements.originalEmail.value = teacher.email; profileForm.elements.password.value=''; profileForm.elements.password.required=false;
+      profileHeading.textContent = `Edit ${teacher.name}`; profileForm.querySelector('[type="submit"]').textContent='Save changes'; cancelEdit.hidden=false; profileStatus.textContent='Leave password blank to keep the current password.'; profileForm.scrollIntoView({behavior:'smooth',block:'center'}); return;
+    }
+    if (toggle) {
+      toggle.disabled=true;
+      try { await requestStudentApi(`/api/auth/teacher-accounts/${encodeURIComponent(toggle.dataset.toggleTeacher)}/status`,{method:'PATCH',body:JSON.stringify({status:toggle.dataset.nextStatus})}); const refreshed=await requestStudentApi('/api/auth/teacher-accounts'); teachers=refreshed.accounts||[]; draw(); }
+      catch(error){ toggle.disabled=false; profileStatus.textContent=error.message||'Could not update teacher access.'; }
+    }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]'); button.disabled = true; status.textContent = 'Saving…';
+    const values = Object.fromEntries(new FormData(form));
+    values.subjects = values.subjects.split(',').map(value => value.trim()).filter(Boolean);
+    values.isClassTeacher = form.elements.isClassTeacher.checked;
+    try {
+      await requestStudentApi('/api/teacher-assignments', { method: 'POST', body: JSON.stringify(values) });
+      status.textContent = 'Assignment saved.'; form.elements.subjects.value = ''; form.elements.isClassTeacher.checked=false;
+      const latest = await requestStudentApi('/api/teacher-assignments'); assignments = latest.assignments || []; draw();
+    } catch (error) { status.textContent = error.message || 'Could not save assignment.'; }
+    finally { button.disabled = false; }
+  });
 }
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
 }
@@ -4548,9 +5966,11 @@ document.querySelectorAll('[data-admin-action]').forEach(button => {
     expirePortalSession();
     return;
   }
+  if (portalUser.role === 'teacher') { window.location.replace('/teacher-portal/teacher.html'); return; }
+  if (portalUser.role === 'student') { window.location.replace('/student-portal/student.html'); return; }
   let initialAppState = window.history.state?.[APP_HISTORY_STATE_KEY];
   if (!initialAppState) {
-    setAppHistoryState('dashboard', undefined, true);
+    setAppHistoryState('dashboard', undefined, undefined, true);
     initialAppState = { view: 'dashboard' };
   }
   if (dashboardHome) dashboardHome.hidden = false;
@@ -4580,9 +6000,10 @@ document.querySelectorAll('[data-admin-action]').forEach(button => {
     }
     return false;
   });
-  if (portalUser.role === 'student' && globalSearch) globalSearch.hidden = true;
+  if ((portalUser.role === 'student' || portalUser.role === 'teacher') && globalSearch) globalSearch.hidden = true;
   if (portalUser.role === 'admin' && globalSearch) globalSearch.hidden = true;
-  if (portalUser.role === 'student' && refreshBtn) refreshBtn.hidden = true;
+  if ((portalUser.role === 'student' || portalUser.role === 'teacher') && refreshBtn) refreshBtn.hidden = true;
+  if (portalUser.role === 'admin' && refreshBtn) refreshBtn.hidden = false;
   if (!Array.isArray(loadAllStudents())) saveAllStudents([]);
   if (portalUser.role === 'admin' || portalUser.role === 'teacher') {
     populateCountryOptions();
@@ -4617,7 +6038,7 @@ document.querySelectorAll('[data-admin-action]').forEach(button => {
     const cachedProfile = loadAllStudents().find(student => isStudentProfileForUser(student, portalUser));
     if (cachedProfile?.class) {
       renderCards();
-      setAppHistoryState('class', cachedProfile.class, true);
+      setAppHistoryState('class', cachedProfile.class, undefined, true);
       showClassDashboard(cachedProfile.class);
     } else {
       classDashboard.innerHTML = '<div class="dashboard-empty-state"><p role="status" aria-live="polite">Loading your student portal…</p></div>';
@@ -4631,7 +6052,7 @@ document.querySelectorAll('[data-admin-action]').forEach(button => {
       renderCards();
       const profile = loadAllStudents().find(student => isStudentProfileForUser(student, getPortalUser()));
       if (profile?.class) {
-        setAppHistoryState('class', profile.class, true);
+        setAppHistoryState('class', profile.class, undefined, true);
         showClassDashboard(profile.class);
       } else {
         classDashboard.hidden = false;
@@ -4640,4 +6061,5 @@ document.querySelectorAll('[data-admin-action]').forEach(button => {
       if (failures.length && !cachedProfile) showAppToast(failures[0].reason?.message || 'Unable to refresh your student portal.');
     });
   }
+  if (portalUser.role === 'student') startLeaveDecisionNotifications();
 })();

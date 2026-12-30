@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Teacher Portal | Student Record</title>
+  <link rel="stylesheet" href="teacher.css?v=3" />
+</head>
+<body>
+  <div class="portal-shell">
+    <aside class="portal-sidebar"><a class="portal-brand" href="#home"><span class="portal-logo">S</span><span><strong>Student Record</strong><small>Teacher workspace</small></span></a><nav id="teacherNav" aria-label="Teacher navigation"><button class="nav-item active" data-page="home">⌂ <span>Dashboard</span></button><button class="nav-item" data-page="classes">▦ <span>My classes</span></button><button class="nav-item" data-page="timetable">◷ <span>My timetable</span></button><button class="nav-item" data-page="leave">▤ <span>Leave applications</span></button><button class="nav-item" data-page="support">? <span>Student support</span></button><button class="nav-item" data-page="notifications">◉ <span>Notifications</span></button><button class="nav-item" data-page="profile">◎ <span>My profile</span></button></nav><div class="sidebar-foot">Only assigned sections are shown.</div></aside>
+    <main class="portal-main"><header class="portal-topbar"><div><span class="eyebrow">TEACHER PORTAL</span><h1 id="pageTitle">My teaching</h1></div><div class="user-chip"><span class="avatar" id="teacherAvatar">T</span><span><strong id="teacherName">Teacher</strong><small id="teacherSchool">School</small></span><button id="signOut" class="btn ghost">Sign out</button></div></header><div id="portalNotice" class="notice" role="status" hidden></div><section id="portalContent" class="portal-content" aria-live="polite"><div class="loading">Loading your classes…</div></section></main>
+  </div>
+  <div id="proofDialog" class="proof-dialog" hidden><div class="proof-toolbar"><strong id="proofTitle">Leave proof</strong><button id="closeProof" class="btn ghost">Close</button></div><iframe title="Leave proof preview"></iframe></div>
+  <script src="teacher.js?v=3"></script>
+</body>
+</html>

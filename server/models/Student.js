@@ -3,10 +3,10 @@ const mongoose = require("mongoose");
 
 const studentSchema = new mongoose.Schema(
   {
+    schoolId: { type: mongoose.Schema.Types.ObjectId, ref: "School", required: true, immutable: true, index: true },
     studentId: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
     },
     name: {
@@ -21,10 +21,20 @@ const studentSchema = new mongoose.Schema(
       trim: true,
     },
     phone: { type: String, trim: true, default: "" },
+    address: { type: String, trim: true, maxlength: 500, default: "" },
+    parent_contact: { type: String, trim: true, maxlength: 30, default: "" },
     course: {
       type: String,
       required: true,
       trim: true,
+    },
+    section: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      maxlength: 20,
+      match: /^[A-Z0-9][A-Z0-9_-]*$/,
+      default: undefined,
     },
     photo: { type: String, default: "" },
     gender: { type: String, trim: true, default: "" },
@@ -50,7 +60,9 @@ const studentSchema = new mongoose.Schema(
       max: 12,
     },
   },
-  { timestamps: true }
+  { timestamps: true, autoIndex: false }
 );
+
+studentSchema.index({ schoolId: 1, studentId: 1 }, { unique: true });
 
 module.exports = mongoose.model("Student", studentSchema);

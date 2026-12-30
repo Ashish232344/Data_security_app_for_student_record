@@ -3,19 +3,25 @@
 // Set REDIRECT_URL to your actual landing page for logged-in users.
 
 const REDIRECT_URL = '../front/front.html'; // <- change this
+const PLATFORM_URL = '../platform-admin/platform.html';
+const TEACHER_URL = '../teacher-portal/teacher.html';
+const STUDENT_URL = '../student-portal/student.html';
 
 // Elements
 const formLogin = document.getElementById('form-login');
 const formRegister = document.getElementById('form-register');
+const formSchoolRegister = document.getElementById('form-school-register');
 const authScreen = document.getElementById('authScreen');
 const roleChooser = document.getElementById('roleChooser');
 const backToRoles = document.getElementById('backToRoles');
 
 const btnRegister = document.getElementById('btn-register');
 const btnLogin = document.getElementById('btn-login');
+const btnSchoolRegister = document.getElementById('btn-school-register');
 
 const regMsg = document.getElementById('reg-msg');
 const loginMsg = document.getElementById('login-msg');
+const schoolRegMsg = document.getElementById('school-reg-msg');
 
 const toggleLoginPw = document.getElementById('toggle-login-pw');
 const toggleRegPw = document.getElementById('toggle-reg-pw');
@@ -29,6 +35,8 @@ const registerRole = document.getElementById('reg-role');
 const registerRoleLabel = document.getElementById('register-role-label');
 const authNote = document.getElementById('auth-note');
 const loginIdentifierLabel = document.getElementById('login-identifier-label');
+const schoolCodeField = document.getElementById('login-school-code');
+const schoolRegistrationLink = document.getElementById('school-registration-link');
 let selectedLoginRole = 'admin';
 let isAuthenticating = false;
 
@@ -37,6 +45,8 @@ const portalCopy = {
   teacher: ['Teacher portal', 'Sign in to manage your classes and teaching tools.'],
   student: ['Student portal', 'Sign in to view your class, assignments, and academic records.']
 };
+
+if (schoolCodeField) schoolCodeField.value = localStorage.getItem('schoolSlug') || '';
 
 function syncPortalButtons(role) {
   document.querySelectorAll('[data-choose-role]').forEach(button => {
@@ -54,6 +64,7 @@ function openPortalAuth(role) {
   if (loginIdentifierLabel) {
     loginIdentifierLabel.textContent = role === 'student' ? 'Student ID' : 'Email';
   }
+  if (schoolCodeField?.closest('label')) schoolCodeField.closest('label').hidden = role === 'platform_admin';
   document.getElementById('login-email').type = role === 'student' ? 'text' : 'email';
   document.getElementById('login-email').placeholder = role === 'student' ? 'Enter your student ID' : 'you@example.com';
   if (registerRole) registerRole.value = role;
@@ -96,14 +107,17 @@ function switchTab(which) {
   if (which === 'register' && selectedLoginRole !== 'admin') return;
   const showLogin = which === 'login';
   formLogin.classList.toggle('active', showLogin);
-  formRegister.classList.toggle('active', !showLogin);
+  formRegister.classList.toggle('active', which === 'register');
+  formSchoolRegister.classList.toggle('active', which === 'school-register');
   adminAccountLink.textContent = showLogin ? 'Create an admin account' : 'Back to admin login';
   adminAccountLink.hidden = selectedLoginRole !== 'admin' || !showLogin;
+  if (schoolRegistrationLink) schoolRegistrationLink.hidden = selectedLoginRole !== 'admin' || !showLogin;
   clearMessages();
 }
 
 function clearMessages() {
   regMsg.textContent = ''; regMsg.className = 'msg';
+  if (schoolRegMsg) { schoolRegMsg.textContent = ''; schoolRegMsg.className = 'msg'; }
   loginMsg.textContent = ''; loginMsg.className = 'msg';
 }
 
@@ -115,10 +129,11 @@ function updateAdminSignupAvailability() {
     btnRegister.hidden = !adminSetupAllowed;
   }
   if (adminAccountLink) adminAccountLink.hidden = !adminSetupAllowed || !formLogin.classList.contains('active');
+  if (schoolRegistrationLink) schoolRegistrationLink.hidden = !adminSetupAllowed || !formLogin.classList.contains('active');
   if (authNote) {
     authNote.textContent = selectedLoginRole === 'admin'
       ? 'Create the initial administrator account. If setup is complete, sign in with that account.'
-      : (selectedLoginRole === 'student' ? 'This website will keep all the student data safe and secure.' : 'Teacher access is managed by your campus administrator.');
+      : (selectedLoginRole === 'student' ? 'This website will keep all the student data safe and secure.' : selectedLoginRole === 'platform_admin' ? 'Platform access is provisioned securely by the system operator.' : 'Teacher access is managed by your campus administrator.');
   }
 }
 
@@ -131,6 +146,47 @@ function togglePw(inputId, btn) {
 }
 if (toggleLoginPw) toggleLoginPw.addEventListener('click', () => togglePw('login-password', toggleLoginPw));
 if (toggleRegPw) toggleRegPw.addEventListener('click', () => togglePw('reg-password', toggleRegPw));
+const toggleSchoolRegPw = document.getElementById('toggle-school-reg-pw');
+if (toggleSchoolRegPw) toggleSchoolRegPw.addEventListener('click', () => togglePw('school-reg-password', toggleSchoolRegPw));
+
+schoolRegistrationLink?.addEventListener('click', event => { event.preventDefault(); switchTab('school-register'); });
+document.getElementById('back-to-school-login')?.addEventListener('click', event => { event.preventDefault(); switchTab('login'); });
+
+btnSchoolRegister?.addEventListener('click', async () => {
+  const schoolName = document.getElementById('school-reg-name').value.trim();
+  const adminName = document.getElementById('school-reg-admin').value.trim();
+  const email = document.getElementById('school-reg-email').value.trim().toLowerCase();
+  const password = document.getElementById('school-reg-password').value;
+  if (!schoolName || !adminName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12) {
+    schoolRegMsg.textContent = 'Enter the school name, administrator name, valid email, and password of at least 12 characters.';
+    schoolRegMsg.className = 'msg error';
+    return;
+  }
+  btnSchoolRegister.disabled = true;
+  schoolRegMsg.textContent = 'Submitting school registration…';
+  schoolRegMsg.className = 'msg';
+  try {
+    const response = await fetch('/api/schools/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schoolName, adminName, email, password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || 'Could not submit the school registration.');
+    if (data.school?.slug) localStorage.setItem('schoolSlug', data.school.slug);
+    schoolRegMsg.textContent = `${data.message || 'Registration submitted.'}${data.school?.slug ? ` School code: ${data.school.slug}.` : ''}`;
+    schoolRegMsg.className = 'msg success';
+    document.getElementById('school-reg-name').value = '';
+    document.getElementById('school-reg-admin').value = '';
+    document.getElementById('school-reg-email').value = '';
+    document.getElementById('school-reg-password').value = '';
+  } catch (error) {
+    schoolRegMsg.textContent = error.message || 'Unable to connect to the server.';
+    schoolRegMsg.className = 'msg error';
+  } finally {
+    btnSchoolRegister.disabled = false;
+  }
+});
 
 // --- Registration
 btnRegister.addEventListener('click', async () => {
@@ -170,6 +226,11 @@ btnRegister.addEventListener('click', async () => {
     if (!response.ok) throw new Error(data.message || 'Could not create administrator account.');
 
     regMsg.textContent = data.message || 'Administrator account created. You can now sign in.';
+    if (data.school?.slug) {
+      localStorage.setItem('schoolSlug', data.school.slug);
+      if (schoolCodeField) schoolCodeField.value = data.school.slug;
+      regMsg.textContent = `${regMsg.textContent} School code: ${data.school.slug}`;
+    }
     regMsg.className = 'msg success';
     document.getElementById('reg-name').value = '';
     document.getElementById('reg-school-name').value = '';
@@ -228,6 +289,7 @@ formLogin.addEventListener("submit", async event => {
         email: selectedLoginRole === "student" ? identifier : identifier.toLowerCase(),
         password,
         role: selectedLoginRole,
+        schoolSlug: schoolCodeField?.value.trim().toLowerCase() || localStorage.getItem('schoolSlug') || '',
       }),
     });
 
@@ -250,10 +312,15 @@ formLogin.addEventListener("submit", async event => {
     // Store the token for the current browser session.
     sessionStorage.setItem("authToken", data.token);
     sessionStorage.setItem("loggedInUser", JSON.stringify(data.user));
+    if (data.user.schoolSlug) {
+      localStorage.setItem('schoolSlug', data.user.schoolSlug);
+      if (schoolCodeField) schoolCodeField.value = data.user.schoolSlug;
+    }
 
     loginMsg.textContent = "Login successful.";
     loginMsg.className = "msg success";
-    window.location.replace(REDIRECT_URL);
+    const destination = data.user.role === 'platform_admin' ? PLATFORM_URL : data.user.role === 'teacher' ? TEACHER_URL : data.user.role === 'student' ? STUDENT_URL : REDIRECT_URL;
+    window.location.replace(destination);
   } catch (error) {
     loginMsg.textContent =
       error instanceof TypeError

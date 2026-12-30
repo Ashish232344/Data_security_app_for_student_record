@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Student Portal | Student Record</title>
+  <link rel="stylesheet" href="student.css?v=1" />
+</head>
+<body>
+  <div class="portal-shell">
+    <aside class="portal-sidebar"><a class="portal-brand" href="#home"><span class="portal-logo">S</span><span><strong>Student Record</strong><small>Student workspace</small></span></a><nav id="studentNav" aria-label="Student navigation"><button class="nav-item active" data-page="home">⌂ <span>Dashboard</span></button><button class="nav-item" data-page="profile">◎ <span>My profile</span></button><button class="nav-item" data-page="learning">▤ <span>My learning</span></button><button class="nav-item" data-page="notifications">◉ <span>Notifications</span></button><button class="nav-item" data-page="attendance">◷ <span>Attendance</span></button><button class="nav-item" data-page="leave">▦ <span>Leave</span></button><button class="nav-item" data-page="corrections">✎ <span>Corrections</span></button><button class="nav-item" data-page="support">? <span>Help & support</span></button></nav><div class="sidebar-foot">You can only view your own student record.</div></aside>
+    <main class="portal-main"><header class="portal-topbar"><div><span class="eyebrow">STUDENT PORTAL</span><h1 id="pageTitle">My dashboard</h1></div><div class="user-chip"><span class="avatar" id="studentAvatar">S</span><span><strong id="studentName">Student</strong><small id="studentSchool">School</small></span><button id="signOut" class="btn ghost">Sign out</button></div></header><div id="portalNotice" class="notice" role="status" hidden></div><section id="portalContent" class="portal-content" aria-live="polite"><div class="loading">Loading your student record…</div></section></main>
+  </div>
+  <script src="student.js?v=4"></script>
+</body>
+</html>

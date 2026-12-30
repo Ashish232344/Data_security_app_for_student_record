@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Platform Control | Student Record</title>
+  <link rel="stylesheet" href="platform.css?v=1" />
+</head>
+<body>
+  <div class="platform-shell">
+    <aside class="platform-sidebar">
+      <a class="platform-brand" href="#overview"><span class="brand-mark">S</span><span><strong>Student Record</strong><small>Platform control</small></span></a>
+      <nav aria-label="Platform navigation">
+        <button class="platform-nav active" type="button" data-view="overview"><span>▦</span>Overview</button>
+        <button class="platform-nav" type="button" data-view="requests"><span>◷</span>School requests</button>
+        <button class="platform-nav" type="button" data-view="schools"><span>▤</span>Registered schools</button>
+        <button class="platform-nav" type="button" data-view="support"><span>?</span>Support queue</button>
+        <button class="platform-nav" type="button" data-view="incidents"><span>◈</span>Security activity</button>
+      </nav>
+      <div class="platform-sidebar-note"><span class="online-dot"></span> Platform services</div>
+    </aside>
+    <main class="platform-main">
+      <header class="platform-topbar"><div><span class="platform-eyebrow">MULTI-SCHOOL ERP</span><h1 id="pageTitle">Platform overview</h1></div><div class="platform-user"><span class="platform-avatar">P</span><span><strong id="platformUserName">Platform Admin</strong><small>Platform Super Admin</small></span><button id="signOut" type="button">Sign out</button></div></header>
+      <div id="platformNotice" class="platform-notice" role="status" hidden></div>
+      <section id="platformView" class="platform-view" aria-live="polite"><div class="platform-loading">Loading platform data…</div></section>
+    </main>
+  </div>
+  <script src="platform.js?v=1"></script>
+</body>
+</html>

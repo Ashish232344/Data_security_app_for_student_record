@@ -1,5 +1,8 @@
 const express = require("express");
 const CampusSettings = require("../models/CampusSettings");
+const School = require("../models/School");
+const TimetableEntry = require("../models/TimetableEntry");
+const { academicYearForSchool } = require("../services/academicYear");
 const { authenticateToken, allowRoles } = require("../middleware/authMiddleware");
 
 const router = express.Router();
@@ -35,11 +38,11 @@ router.get("/", authenticateToken, allowRoles("admin", "teacher", "student"), as
   try {
     const projection = req.user.role === "admin"
       ? undefined
-      : "name establishmentYear establishmentDate tagline portalWelcome logoData";
-    let settingsQuery = CampusSettings.findOne({ key: "default" });
+      : "name establishmentYear establishmentDate tagline portalWelcome logoData lunchStart lunchEnd";
+    let settingsQuery = CampusSettings.findOne({ schoolId: req.user.schoolId, key: "default" });
     if (projection) settingsQuery = settingsQuery.select(projection);
     let settings = await settingsQuery.lean();
-    if (!settings) settings = { name: "Students Record", establishmentYear: "", establishmentDate: "", email: "", phone: "", website: "", principal: "", hours: "", tagline: "", address: "", supportEmail: "", supportPhone: "", portalWelcome: "", logoData: "" };
+    if (!settings) settings = { name: "Students Record", establishmentYear: "", establishmentDate: "", email: "", phone: "", website: "", principal: "", hours: "", tagline: "", address: "", supportEmail: "", supportPhone: "", portalWelcome: "", logoData: "", lunchStart: "", lunchEnd: "" };
     const legacyYear = settings.establishmentDate?.slice(0, 4) || "";
     settings.establishmentYear = settings.establishmentYear || (validEstablishmentYear(legacyYear) ? legacyYear : "");
     if (req.user.role !== "admin") {
@@ -48,7 +51,9 @@ router.get("/", authenticateToken, allowRoles("admin", "teacher", "student"), as
         establishmentYear: settings.establishmentYear,
         tagline: settings.tagline,
         portalWelcome: settings.portalWelcome,
-        logoData: settings.logoData
+        logoData: settings.logoData,
+        lunchStart: settings.lunchStart || "",
+        lunchEnd: settings.lunchEnd || "",
       };
     }
     res.json({ settings });
@@ -89,14 +94,47 @@ router.put("/", authenticateToken, allowRoles("admin"), async (req, res) => {
     }
 
     const settings = await CampusSettings.findOneAndUpdate(
-      { key: "default" },
-      { $set: updates, $setOnInsert: { key: "default" } },
+      { schoolId: req.user.schoolId, key: "default" },
+      { $set: updates, $setOnInsert: { schoolId: req.user.schoolId, key: "default" } },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
+    if (updates.name) await School.updateOne({ _id: req.user.schoolId }, { $set: { name: updates.name } });
     res.json({ message: "Campus settings saved to MongoDB.", settings });
   } catch (error) {
     console.error("Campus settings save failed:", error.message);
     res.status(500).json({ message: "Could not save campus settings." });
+  }
+});
+
+router.patch("/lunch", authenticateToken, allowRoles("admin"), async (req, res) => {
+  try {
+    const lunchStart = typeof req.body?.lunchStart === "string" ? req.body.lunchStart.trim() : "";
+    const lunchEnd = typeof req.body?.lunchEnd === "string" ? req.body.lunchEnd.trim() : "";
+    const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!timePattern.test(lunchStart) || !timePattern.test(lunchEnd) || lunchStart >= lunchEnd) {
+      return res.status(400).json({ message: "Enter a valid lunch start and end time." });
+    }
+
+    const academicYear = await academicYearForSchool(req.user.schoolId);
+    const overlappingPeriod = await TimetableEntry.exists({
+      schoolId: req.user.schoolId,
+      academicYear,
+      startTime: { $lt: lunchEnd },
+      endTime: { $gt: lunchStart },
+    });
+    if (overlappingPeriod) {
+      return res.status(409).json({ message: "Lunch overlaps a scheduled lesson. Edit the affected lesson times before saving lunch." });
+    }
+
+    const settings = await CampusSettings.findOneAndUpdate(
+      { schoolId: req.user.schoolId, key: "default" },
+      { $set: { lunchStart, lunchEnd }, $setOnInsert: { schoolId: req.user.schoolId, key: "default" } },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean();
+    return res.json({ message: "Daily lunch time saved for all portals.", settings });
+  } catch (error) {
+    console.error("Lunch time save failed:", error.message);
+    return res.status(500).json({ message: "Could not save the daily lunch time." });
   }
 });
 

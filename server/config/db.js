@@ -17,6 +17,7 @@ async function connectDB() {
   }
 
   if (!connectionPromise) {
+    mongoose.set("autoIndex", false);
     connectionPromise = mongoose.connect(mongoURI, {
       serverSelectionTimeoutMS: 5000,
     }).catch(error => {

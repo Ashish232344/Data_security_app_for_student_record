@@ -9,16 +9,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
 
   <!-- External CSS -->
-  <link rel="stylesheet" href="front.css?v=65" />
+  <link rel="stylesheet" href="front.css?v=75" />
 </head>
 <body>
   <header class="topbar">
     <div class="top-actions">
-      <input id="global-search" class="search" type="search" placeholder="Search class or student" />
+      <input id="global-search" class="search" type="search" placeholder="Search class or student" hidden />
       <button id="mobileSidebarToggle" class="mobile-sidebar-toggle" type="button" aria-label="Open navigation menu" aria-controls="classSidebar" aria-expanded="false">
         <span aria-hidden="true">☰</span>
       </button>
-      <button id="refresh" class="btn small">Refresh</button>
+      <button id="refresh" class="btn small" hidden>Refresh</button>
       <button id="managePortalAccounts" class="btn ghost small" type="button" hidden>Portal accounts</button>
       <div class="profile-menu" id="profileMenu">
         <button id="profileMenuButton" class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="profileDropdown">
@@ -58,8 +58,8 @@
             <label class="label">Teacher full name<input id="portalStaffName" class="input" type="text" autocomplete="off" /></label>
             <label class="label">Teacher email<input id="portalStaffEmail" class="input" type="email" autocomplete="off" /></label>
           </div>
-          <label class="label">Set password<input id="portalAccountPassword" class="input" type="password" minlength="6" placeholder="At least 6 characters" required autocomplete="new-password" /></label>
-          <button class="btn primary" type="submit">Save credentials</button>
+          <label class="label"><span id="portalAccountPasswordLabel">Set password</span><input id="portalAccountPassword" class="input" type="password" minlength="12" placeholder="At least 12 characters" required autocomplete="new-password" /></label>
+          <button id="portalAccountSubmit" class="btn primary" type="submit">Save credentials</button>
           <button id="cancelPortalAccountEdit" class="btn ghost" type="button" hidden>Clear selection</button>
           <p id="portalAccountMessage" class="portal-account-message" role="status" aria-live="polite"></p>
         </form>
@@ -119,8 +119,8 @@
       <div class="modal-body">
         <form id="adminPasswordForm" class="admin-form" autocomplete="off">
           <label class="label settings-wide">Current password<input id="adminPasswordCurrent" class="input" type="password" required autocomplete="current-password" /></label>
-          <label class="label">New password<input id="adminPasswordNew" class="input" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label>
-          <label class="label">Confirm new password<input id="adminPasswordConfirm" class="input" type="password" minlength="8" required autocomplete="new-password" placeholder="Enter it again" /></label>
+          <label class="label">New password<input id="adminPasswordNew" class="input" type="password" minlength="12" required autocomplete="new-password" placeholder="At least 12 characters" /></label>
+          <label class="label">Confirm new password<input id="adminPasswordConfirm" class="input" type="password" minlength="12" required autocomplete="new-password" placeholder="Enter it again" /></label>
           <p id="adminPasswordMessage" class="settings-message" role="status" aria-live="polite"></p>
           <div class="settings-form-actions"><button class="btn primary" type="submit">Update password</button><button class="btn ghost" id="cancelAdminPassword" type="button">Cancel</button></div>
         </form>
@@ -173,6 +173,9 @@
         <button class="sidebar-module-link" type="button" data-sidebar-module="subjects"><span>▤</span>Subjects</button>
         <button class="sidebar-module-link" type="button" data-sidebar-module="assignments"><span>✎</span>Assignments</button>
         <button class="sidebar-module-link" type="button" data-sidebar-module="reports"><span>▥</span>Reports</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="notifications"><span>◉</span>Notifications</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="student-support"><span>?</span>Student support</button>
+        <button class="sidebar-module-link" type="button" data-sidebar-module="recovery"><span>↶</span>Recovery</button>
         <button class="sidebar-module-link" type="button" data-sidebar-module="settings"><span>⚙</span>Settings</button>
       </nav>
       <div class="sidebar-campus-art" aria-hidden="true">
@@ -198,6 +201,7 @@
         </div>
         <section class="cards-grid all-classes-grid" id="classesGrid" aria-label="All class cards"></section>
       </section>
+      <section id="sectionManagementView" class="all-classes-view" hidden aria-label="Class sections"></section>
       <section id="dashboardHome" class="dashboard-home">
         <section class="welcome-panel dashboard-welcome" aria-label="Welcome">
           <div>
@@ -227,7 +231,7 @@
             </article>
           </div>
 
-          <div class="progress-reports">
+          <div id="progressReportsGrid" class="progress-reports">
             <article class="progress-card">
               <div class="progress-card-heading"><h2>Student Enrollment</h2><span>REPORT 01</span></div>
               <div id="studentEnrollmentReport" class="progress-report-placeholder"></div>
@@ -248,15 +252,6 @@
               <div id="classProgressReport" class="progress-report-placeholder"></div>
             </article>
 
-            <article class="progress-card">
-              <div class="progress-card-heading"><h2>Pending Assignments</h2><span>REPORT 05</span></div>
-              <div id="pendingAssignmentsReport" class="progress-report-placeholder"></div>
-            </article>
-
-            <article class="progress-card">
-              <div class="progress-card-heading"><h2>Fee Collection</h2><span>REPORT 06</span></div>
-              <div id="feeCollectionReport" class="progress-report-placeholder"></div>
-            </article>
           </div>
         </section>
       </section>
@@ -413,6 +408,10 @@
             <input id="field_class" class="input" type="text" readonly />
           </label>
 
+          <label class="label">Section
+            <select id="field_section" class="input" required><option value="">Choose section</option><option>A</option><option>B</option><option>C</option><option>D</option></select>
+          </label>
+
           <div class="row">
             <button id="saveStudent" type="button" class="btn primary">Save student</button>
             <button id="cancelForm" type="button" class="btn ghost">Cancel</button>
@@ -450,13 +449,16 @@
 
       <div class="modal-body">
         <input type="hidden" id="attendanceRecordId" />
+        <label class="label attendance-section-field">Class section
+          <select id="attendanceSectionSelect" class="input"></select>
+        </label>
         <div class="attendance-session-fields">
           <label>Date<div class="date-input-wrap"><input id="attendanceDateDisplay" class="input dob-display date-picker-display" type="text" placeholder="DD/MM/YYYY" autocomplete="off" readonly aria-haspopup="dialog" aria-expanded="false" /><input type="hidden" id="attendanceDate" class="date-value" /></div></label>
           <label>Class time<input type="time" id="attendanceTime" class="input" /></label>
         </div>
         <section class="attendance-roster-tools" aria-label="Attendance controls">
-          <div class="attendance-roster-summary"><div><span class="attendance-eyebrow">CLASS ROLL</span><strong id="attendanceRosterCount">0 students</strong></div><div class="attendance-live-counts"><span class="attendance-count present-count" id="attendancePresentCount">0 present</span><span class="attendance-count absent-count" id="attendanceAbsentCount">0 absent</span><span class="attendance-count unmarked-count" id="attendanceUnmarkedCount">0 unmarked</span></div></div>
-          <div class="attendance-roster-actions"><input type="search" id="attendanceStudentSearch" class="input" placeholder="Find a student by name or ID" aria-label="Search students in this class" /><button type="button" class="attendance-bulk-present" id="markAllPresent">✓ Mark all present</button><button type="button" class="attendance-bulk-clear" id="clearAttendanceMarks">Clear marks</button></div>
+          <div class="attendance-roster-summary"><div><span class="attendance-eyebrow">CLASS ROLL</span><strong id="attendanceRosterCount">0 students</strong></div><div class="attendance-live-counts"><span class="attendance-count present-count" id="attendancePresentCount">0 present</span><span class="attendance-count absent-count" id="attendanceAbsentCount">0 absent</span></div></div>
+          <div class="attendance-roster-actions"><input type="search" id="attendanceStudentSearch" class="input" placeholder="Find a student by name or ID" aria-label="Search students in this class" /><button type="button" class="attendance-bulk-present" id="markAllPresent">✓ Mark all present</button></div>
         </section>
         <div id="attendanceStudentList"></div>
       </div>
@@ -488,6 +490,9 @@
       </header>
 
       <div class="modal-body">
+        <label class="label subject-section-field">Assign subjects to section
+          <select id="subjectsSectionSelect" class="input"></select>
+        </label>
         <div class="subject-add-row">
           <input type="text" id="newSubjectName" class="input" placeholder="Enter subject name (e.g. Mathematics)" />
           <button id="addSubjectBtn" class="btn primary" type="button">+ Add Subject</button>
@@ -504,8 +509,8 @@
   </div>
 
   <!-- Marks Entry Modal -->
-  <div class="modal-backdrop" id="marksModal" aria-hidden="true">
-    <div class="modal" style="max-width: 95vw; width: 1100px;">
+  <div class="modal-backdrop gradebook-backdrop" id="marksModal" aria-hidden="true">
+    <div class="modal gradebook-page">
       <header class="modal-head">
         <h2 id="marksModalTitle">Marks Sheet</h2>
         <button id="closeMarksModal" class="close">✕</button>
@@ -540,6 +545,7 @@
         <div class="gradebook-summary" aria-live="polite">
           <article><span>Class size</span><strong id="marksStudentCount">0</strong></article>
           <article><span>Scores entered</span><strong id="marksEnteredCount">0</strong></article>
+          <article><span>Class total</span><strong id="marksClassTotal">0 / 0</strong></article>
           <article><span>Class average</span><strong id="marksAverage">—</strong></article>
           <label class="gradebook-search"><span>Find student</span><input type="search" id="marksStudentSearch" class="input" placeholder="Name or student ID" /></label>
         </div>
@@ -572,6 +578,6 @@
     </section>
   </div>
 
-  <script src="front.js?v=66"></script>
+  <script src="front.js?v=79"></script>
 </body>
 </html>

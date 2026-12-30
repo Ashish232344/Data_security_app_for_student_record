@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Student Record | Portal Login</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="login.css?v=11" />
+  <link rel="stylesheet" href="login.css?v=15" />
 </head>
 <body>
   <main class="entry-screen">
@@ -29,6 +29,9 @@
             </div>
 
             <form id="form-login" class="form active" autocomplete="on" novalidate>
+              <label class="label">School code (required when multiple schools are registered)
+                <input id="login-school-code" class="input" type="text" placeholder="e.g. abc-school" autocomplete="organization" maxlength="80" />
+              </label>
               <label class="label"><span id="login-identifier-label">Student ID</span>
                 <input id="login-email" class="input" type="text" placeholder="Enter your student ID" autocomplete="username" required />
               </label>
@@ -47,8 +50,20 @@
               <div class="links">
                 <a href="#" id="forgot-password">Forgot password?</a>
                 <a href="#" id="admin-account-link" hidden>Create an admin account</a>
+                <a href="#" id="school-registration-link" hidden>Register a school</a>
               </div>
               <div id="login-msg" class="msg" role="status" aria-live="polite"></div>
+            </form>
+
+            <form id="form-school-register" class="form" autocomplete="on" novalidate>
+              <p class="register-role-label">Submit a school registration request</p>
+              <label class="label">School name<input id="school-reg-name" class="input" type="text" maxlength="120" required /></label>
+              <label class="label">Administrator name<input id="school-reg-admin" class="input" type="text" maxlength="100" required /></label>
+              <label class="label">Administrator email<input id="school-reg-email" class="input" type="email" autocomplete="email" required /></label>
+              <label class="label">Password<div class="input-with-action"><input id="school-reg-password" class="input" type="password" minlength="12" autocomplete="new-password" required /><button type="button" id="toggle-school-reg-pw" class="pw-toggle" aria-label="show password">◉</button></div></label>
+              <button type="button" id="btn-school-register" class="btn primary">Submit registration</button>
+              <div id="school-reg-msg" class="msg" role="status" aria-live="polite"></div>
+              <div class="links"><a href="#" id="back-to-school-login">Back to sign in</a></div>
             </form>
 
             <form id="form-register" class="form" autocomplete="on" novalidate>
@@ -86,6 +101,6 @@
     </section>
   </main>
 
-  <script src="login.js?v=13"></script>
+  <script src="login.js?v=18"></script>
 </body>
 </html>

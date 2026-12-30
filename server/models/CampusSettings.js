@@ -1,9 +1,12 @@
 const mongoose = require("mongoose");
 
 const campusSettingsSchema = new mongoose.Schema({
-  key: { type: String, default: "default", unique: true, immutable: true },
+  schoolId: { type: mongoose.Schema.Types.ObjectId, ref: "School", required: true, immutable: true, index: true },
+  key: { type: String, default: "default", immutable: true },
   name: { type: String, default: "Students Record", trim: true, maxlength: 80 },
   academicYear: { type: String, default: "", trim: true, maxlength: 20 },
+  lunchStart: { type: String, default: "" },
+  lunchEnd: { type: String, default: "" },
   establishmentYear: { type: String, default: "", trim: true, maxlength: 4 },
   establishmentDate: { type: String, default: "", trim: true, maxlength: 10 },
   email: { type: String, default: "", trim: true, lowercase: true, maxlength: 120 },
@@ -17,6 +20,8 @@ const campusSettingsSchema = new mongoose.Schema({
   supportPhone: { type: String, default: "", trim: true, maxlength: 30 },
   portalWelcome: { type: String, default: "", trim: true, maxlength: 500 },
   logoData: { type: String, default: "", maxlength: 1400000 }
-}, { timestamps: true, versionKey: false });
+}, { timestamps: true, versionKey: false, autoIndex: false });
+
+campusSettingsSchema.index({ schoolId: 1, key: 1 }, { unique: true });
 
 module.exports = mongoose.model("CampusSettings", campusSettingsSchema);
