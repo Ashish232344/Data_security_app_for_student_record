@@ -620,8 +620,25 @@ body{min-height:0}
 .roster-actions button:hover{background:#e7f1d4;border-color:#c7d9a6}
 .roster-actions button[data-delete-student]{background:#fff3ef;border-color:#f0d8cd;color:#a84d38}
 .roster-actions button[data-delete-student]:hover{background:#fee8df}
-.app-toast{position:fixed;z-index:300;right:24px;bottom:24px;max-width:min(420px,calc(100vw - 32px));padding:14px 18px;border:1px solid rgba(216,245,108,.45);border-radius:12px;background:#17352e;color:#f7fbf4;font-size:13px;font-weight:700;box-shadow:0 15px 36px rgba(15,38,30,.24);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s}
+.app-toast{position:fixed;z-index:10000;right:24px;bottom:24px;max-width:min(420px,calc(100vw - 32px));padding:14px 18px;border:1px solid rgba(216,245,108,.45);border-radius:12px;background:#17352e;color:#f7fbf4;font-size:13px;font-weight:700;box-shadow:0 15px 36px rgba(15,38,30,.24);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s}
 .app-toast.show{opacity:1;transform:translateY(0)}
+
+.marks-import-status {
+  margin: 0 0 12px;
+  padding: 11px 14px;
+  border: 1px solid #bdd7f5;
+  border-radius: 10px;
+  background: #eef6ff;
+  color: #1f4f7a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.marks-import-status.error {
+  border-color: #efb6b6;
+  background: #fff1f1;
+  color: #9f2f2f;
+}
 .toolkit-modules{margin-top:22px;padding-top:18px;border-top:1px solid #e8ece5}
 .toolkit-module-heading{margin:0 0 12px}.toolkit-module-heading h3{margin:0 0 4px;color:#233a33;font-size:15px}.toolkit-module-heading p{margin:0;color:#78847a;font-size:10px;line-height:1.5}
 .class-features-grid[hidden],.feature-panel[hidden]{display:none!important}
@@ -4486,3 +4503,11 @@ body.admin-portal-shell .dashboard-content{height:auto;min-height:0;overflow:vis
 .correction-request-value{padding:9px 11px;border-radius:8px;background:#f4edf8;color:#44324f!important}
 .correction-request-explanation{padding:9px 11px;border-radius:8px;background:#f7f8fa;color:#535d6b!important}
 @media(max-width:700px){.correction-request-card{flex-direction:column}}
+/* Admin Excel import actions */
+.admin-excel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+

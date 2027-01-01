@@ -95,6 +95,11 @@ const classModalTitle = document.getElementById('classModalTitle');
 const classLabel = document.getElementById('classLabel');
 const studentList = document.getElementById('studentList');
 const openAddForm = document.getElementById('openAddForm');
+const importAdmissionsBtn = document.getElementById('importAdmissionsBtn');
+const admissionsExcelInput = document.getElementById('admissionsExcelInput');
+const downloadAdmissionTemplate = document.getElementById('downloadAdmissionTemplate');
+const uploadAdmissionExcelHome = document.getElementById('uploadAdmissionExcelHome');
+const admissionsExcelHomeInput = document.getElementById('admissionsExcelHomeInput');
 const classSearch = document.getElementById('classSearch');
 const closeClassModal = document.getElementById('closeClassModal');
 const classModalClose = document.getElementById('classModalClose');
@@ -202,6 +207,9 @@ const closeMarksModal = document.getElementById("closeMarksModal");
 const marksModalClose = document.getElementById("marksModalClose");
 const marksModalTitle = document.getElementById("marksModalTitle");
 const backToSubjectsBtn = document.getElementById("backToSubjectsBtn");
+const downloadMarksTemplate = document.getElementById("downloadMarksTemplate");
+const importMarksBtn = document.getElementById("importMarksBtn");
+const marksExcelInput = document.getElementById("marksExcelInput");
 const maxUnitTest = document.getElementById("maxUnitTest");
 const maxTerminal = document.getElementById("maxTerminal");
 const maxFinal = document.getElementById("maxFinal");
@@ -255,7 +263,7 @@ async function requestStudentApi(url, options = {}) {
   const response = await fetch(url, {
     ...options,
     headers: {
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.body && !(options.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       Authorization: `Bearer ${token}`,
       ...options.headers
     }
@@ -268,6 +276,217 @@ async function requestStudentApi(url, options = {}) {
   }
   if (!response.ok) throw new Error(data.message || 'The student request failed.');
   return data;
+}
+
+async function parseExcelFile(file) {
+  if (!file) throw new Error("Choose an Excel file.");
+  if (!/\.(xlsx|xls)$/i.test(file.name)) throw new Error("Choose a valid .xlsx or .xls file.");
+  const formData = new FormData();
+  formData.append("file", file);
+  return requestStudentApi("/api/excel-import/parse", { method: "POST", body: formData });
+}
+
+function excelHeaderKey(value) {
+  return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function excelValue(row, aliases) {
+  const keys = Object.keys(row);
+  const aliasKeys = aliases.map(excelHeaderKey);
+  const key = keys.find(candidate => aliasKeys.includes(excelHeaderKey(candidate)));
+  return key === undefined ? "" : row[key];
+}
+
+function excelDateValue(value) {
+  if (!value) return "";
+  const raw = String(value).trim();
+  const textMatch = /^(\d{1,4})[-/ ]([a-z]{3}|[a-z]+)[-/ ](\d{1,2})$/i.exec(raw);
+  if (textMatch) {
+    const monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const monthIndex = monthNames.indexOf(textMatch[2].slice(0, 3).toLowerCase());
+    if (monthIndex >= 0) {
+      const year = Number(textMatch[1]);
+      const day = Number(textMatch[3]);
+      const date = new Date(year, monthIndex, day);
+      if (!Number.isNaN(date.getTime())) return `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? String(value).trim() : date.toISOString().slice(0, 10);
+}
+
+async function importAdmissionsExcel(file, forcedClassId = "", forcedSection = "") {
+  const parsed = await parseExcelFile(file);
+  const classId = forcedClassId || classModal.dataset.currentClass;
+  const defaultSection = forcedSection || classModal.dataset.currentSection || "A";
+  if (!classId && !parsed.rows?.some(row => excelValue(row, ["course", "class"]) && excelValue(row, ["section"]))) {
+    throw new Error("Open a class or enter Class and Section in every Excel row.");
+  }
+
+  const rows = parsed.rows || [];
+  const failures = [];
+  let imported = 0;
+  const generatedIds = new Set(loadAllStudents().map(student => String(student.id)));
+  for (const row of rows) {
+    const excelClass = String(excelValue(row, ["course", "class"]) || (classId ? studentCourseLabel(classId) : "")).trim();
+    const excelSection = String(excelValue(row, ["section"]) || defaultSection).trim().toUpperCase();
+    const rowClassId = classes.find(item => item.label === excelClass)?.id || classId || "";
+    const suppliedStudentId = String(excelValue(row, ["student id", "admission number", "admission / usn", "usn", "id"]) || "").trim();
+    let studentId = suppliedStudentId;
+    if (!studentId && rowClassId) {
+      studentId = generateStudentId(rowClassId);
+      while (generatedIds.has(studentId)) {
+        const match = /^(.*?)(\d+)$/.exec(studentId);
+        studentId = match ? `${match[1]}${Number(match[2]) + 1}` : `${studentId}-1`;
+      }
+      generatedIds.add(studentId);
+    }
+    const payload = {
+      studentId,
+      name: String(excelValue(row, ["name", "full name", "student name"]) || "").trim(),
+      email: String(excelValue(row, ["email", "student email"]) || "").trim().toLowerCase(),
+      course: excelClass,
+      section: excelSection,
+      gender: String(excelValue(row, ["gender"]) || "").trim(),
+      date_of_birth: excelDateValue(excelValue(row, ["date of birth", "dob", "date_of_birth"])),
+      blood_group: String(excelValue(row, ["blood group", "blood_group"]) || "").trim(),
+      father_name: String(excelValue(row, ["father name", "father_name"]) || "").trim(),
+      mother_name: String(excelValue(row, ["mother name", "mother_name"]) || "").trim(),
+      father_phone: String(excelValue(row, ["father phone", "father_phone"]) || "").trim(),
+      mother_phone: String(excelValue(row, ["mother phone", "mother_phone"]) || "").trim(),
+      city: String(excelValue(row, ["city"]) || "").trim(),
+      state: String(excelValue(row, ["state"]) || "").trim(),
+      postal_code: String(excelValue(row, ["postal code", "postal_code", "pincode"]) || "").trim(),
+      country: String(excelValue(row, ["country"]) || "").trim(),
+      notes: String(excelValue(row, ["notes", "remarks"]) || "").trim(),
+      status: "active",
+    };
+    if (!payload.name || !payload.email || !payload.course || !payload.section) {
+      failures.push(`Row ${imported + failures.length + 1}: Name, email, class and section are required.`);
+      continue;
+    }
+    try {
+      await saveStudentToMongoDB(payload);
+      imported += 1;
+    } catch (error) {
+      failures.push(`${payload.studentId}: ${error.message}`);
+    }
+  }
+  await syncStudentsFromMongoDB().catch(() => {});
+  if (classId) renderClassStudents(classId, classSearch?.value || "");
+  showAppToast(imported
+    ? `${imported} admission(s) imported.${failures.length ? ` ${failures.length} row(s) failed.` : ""}`
+    : "No admissions were imported.");
+  if (failures.length) console.warn("Excel admission import failures:", failures);
+}
+
+function applyMarksExcelRows(rows) {
+  let marksStatus = document.getElementById("marksImportStatus");
+  const setStatus = (message, isError = false) => {
+    const safeMessage = String(message ?? "");
+    if (!marksStatus) {
+      marksStatus = document.createElement("div");
+      marksStatus.id = "marksImportStatus";
+      marksStatus.className = "marks-import-status";
+      marksStatus.setAttribute("role", "status");
+      marksStatus.setAttribute("aria-live", "polite");
+      document.querySelector(".gradebook-intro")?.insertAdjacentElement("afterend", marksStatus);
+    }
+    if (marksStatus) {
+      marksStatus.replaceChildren(document.createTextNode(safeMessage));
+      marksStatus.hidden = false;
+      marksStatus.classList.toggle("error", isError);
+    }
+    showAppToast(safeMessage);
+  };
+  const unitColumns = new Set();
+  const terminalColumns = new Set();
+  rows.forEach(row => Object.keys(row).forEach(header => {
+    const match = excelHeaderKey(header).match(/(?:unittest|ut|unit)(\d+)/);
+    if (match) unitColumns.add(Number(match[1]));
+    const termMatch = excelHeaderKey(header).match(/(?:terminal(?:exam)?|term)(\d+)/);
+    if (termMatch) terminalColumns.add(Number(termMatch[1]));
+  }));
+  const unitCount = unitColumns.size ? Math.max(...unitColumns) : currentExamConfig.unitCount;
+  const terminalCount = terminalColumns.size ? Math.max(...terminalColumns) : currentExamConfig.terminalCount;
+  if (unitCount !== currentExamConfig.unitCount || terminalCount !== currentExamConfig.terminalCount) {
+    currentExamConfig.unitCount = unitCount;
+    currentExamConfig.terminalCount = terminalCount;
+    refreshTablePreservingInputs();
+  }
+
+  const tableRows = [...document.querySelectorAll("#marksTableBody tr[data-student-id]")];
+  if (!tableRows.length) throw new Error("No students are available in this marks sheet.");
+
+  const normalizeStudentId = value => String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalizeName = value => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const rowByStudent = new Map(tableRows.map(row => [normalizeStudentId(row.dataset.studentId), row]));
+  const rowByName = new Map(tableRows.map(row => [normalizeName(row.querySelector(".gradebook-student strong")?.textContent), row]));
+  let updated = 0;
+  const unmatched = [];
+  const dataRows = rows.filter(row => {
+    const id = String(excelValue(row, ["student id", "admission number", "admission / usn", "usn", "id"]) || "").trim();
+    const name = String(excelValue(row, ["student name", "name"]) || "").trim();
+    return Boolean(id || name);
+  });
+  for (let index = 0; index < dataRows.length; index += 1) {
+    const excelRow = dataRows[index];
+    const studentId = normalizeStudentId(excelValue(excelRow, ["student id", "admission number", "admission / usn", "usn", "id"]));
+    const excelName = normalizeName(excelValue(excelRow, ["student name", "name"]));
+    let row = rowByStudent.get(studentId) || rowByName.get(excelName);
+    if (!row && dataRows.length === tableRows.length) {
+      row = tableRows[index];
+    }
+    if (!row) {
+      if (studentId || excelName) unmatched.push(studentId || excelName);
+      continue;
+    }
+
+    const unitInputs = [...row.querySelectorAll(".score-unit")];
+    const terminalInputs = [...row.querySelectorAll(".score-terminal")];
+    unitInputs.forEach((input, index) => {
+      const value = excelValue(excelRow, [
+        `unit test ${index + 1}`,
+        `ut ${index + 1}`,
+        `unit ${index + 1}`,
+      ]);
+      const normalized = String(value ?? "").trim();
+      if (normalized !== "") input.value = normalized;
+    });
+    terminalInputs.forEach((input, index) => {
+      const value = excelValue(excelRow, [
+        `terminal ${index + 1}`,
+        `term ${index + 1}`,
+        `terminal exam ${index + 1}`,
+      ]);
+      const normalized = String(value ?? "").trim();
+      if (normalized !== "") input.value = normalized;
+    });
+    const finalValue = excelValue(excelRow, ["final exam", "final", "final marks"]);
+    const finalInput = row.querySelector(".score-final");
+    const normalizedFinal = String(finalValue ?? "").trim();
+    if (normalizedFinal !== "" && finalInput) finalInput.value = normalizedFinal;
+
+    row.querySelectorAll(".marks-input").forEach(input => {
+      validateAndClampMax(input);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    calculateDynamicRow(row);
+    updated += 1;
+  }
+  if (!updated) {
+    const message = unmatched.length
+      ? `No marks uploaded. Excel IDs did not match: ${unmatched.slice(0, 3).join(", ")}`
+      : "No marks uploaded. Add Student ID values in the Excel file.";
+    setStatus(message, true);
+    throw new Error(message);
+  }
+  updateMarksSummary();
+  const message = unmatched.length
+    ? `${updated} student row(s) uploaded; ${unmatched.length} Excel ID(s) did not match. Review and save.`
+    : `${updated} student row(s) uploaded successfully. Review and click Save All Marks.`;
+  setStatus(message, unmatched.length > 0);
+  showAppToast(message);
 }
 
 let portalRedirecting = false;
@@ -2487,6 +2706,7 @@ window.addEventListener('scroll', closeDobCalendar, true);
 let appToastTimer;
 const featureFormOrigins = new WeakMap();
 function showAppToast(message) {
+  if (message === null || message === undefined) return;
   let toast = document.getElementById('appToast');
   if (!toast) {
     toast = document.createElement('div');
@@ -2494,9 +2714,10 @@ function showAppToast(message) {
     toast.className = 'app-toast';
     toast.setAttribute('role', 'status');
     toast.setAttribute('aria-live', 'polite');
-    document.body.appendChild(toast);
+    document.body?.appendChild(toast);
   }
-  toast.textContent = message;
+  if (!toast) return;
+  toast.replaceChildren(document.createTextNode(String(message)));
   toast.classList.add('show');
   clearTimeout(appToastTimer);
   appToastTimer = setTimeout(() => toast.classList.remove('show'), 3800);
@@ -3299,11 +3520,59 @@ function openClassModal(classId, label) {
 function applyRolePermissions() {
   const role = getPortalUser()?.role || 'student';
   if (openAddForm) openAddForm.hidden = role !== 'admin';
+  if (importAdmissionsBtn) importAdmissionsBtn.hidden = role !== 'admin';
+  if (document.getElementById('adminExcelActions')) document.getElementById('adminExcelActions').hidden = role !== 'admin';
   if (attendanceBtn) attendanceBtn.hidden = !['admin', 'teacher'].includes(role);
   if (viewAttendanceBtn) viewAttendanceBtn.hidden = role === 'student';
   if (viewLeftStudentsBtn) viewLeftStudentsBtn.hidden = role !== 'admin';
   if (subjectsBtn) subjectsBtn.hidden = role === 'student';
 }
+
+importAdmissionsBtn?.addEventListener("click", () => admissionsExcelInput?.click());
+admissionsExcelInput?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    await importAdmissionsExcel(file);
+  } catch (error) {
+    showAppToast(error.message || "Could not import admissions.");
+  }
+});
+
+downloadAdmissionTemplate?.addEventListener("click", async () => {
+  try {
+    const token = sessionStorage.getItem("authToken");
+    const response = await fetch("/api/excel-import/templates/admissions", {
+      headers: { Authorization: `Bearer ${token || ""}` }
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      throw new Error(details.message || `Could not download the admission Excel form (${response.status}).`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "student-admission-template.xlsx";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    showAppToast(error.message || "Could not download the template.");
+  }
+});
+
+uploadAdmissionExcelHome?.addEventListener("click", () => admissionsExcelHomeInput?.click());
+admissionsExcelHomeInput?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    await importAdmissionsExcel(file);
+  } catch (error) {
+    showAppToast(error.message || "Could not upload admissions.");
+  }
+});
 
 function hideClassModal() {
   classModal.classList.remove('show'); 
@@ -4238,6 +4507,12 @@ async function openMarksModal(subjectName, classId, section = 'A') {
   currentActiveSubject = subjectName;
   marksModal.dataset.classId = classId;
   marksModal.dataset.section = section;
+  const marksStatus = document.getElementById("marksImportStatus");
+  if (marksStatus) {
+    marksStatus.hidden = true;
+    marksStatus.textContent = "";
+    marksStatus.classList.remove("error");
+  }
   try {
     await loadClassSectionRoster(classId, section);
   } catch (error) {
@@ -4441,32 +4716,40 @@ function calculateDynamicRow(row) {
                    fMax;
 
   let totalScore = 0;
+  let hasAnyScore = false;
 
   row.querySelectorAll(".score-unit").forEach(inp => {
+    if (inp.value !== '') hasAnyScore = true;
     totalScore += (parseFloat(inp.value) || 0);
   });
 
   row.querySelectorAll(".score-terminal").forEach(inp => {
+    if (inp.value !== '') hasAnyScore = true;
     totalScore += (parseFloat(inp.value) || 0);
   });
 
   const finalInput = row.querySelector(".score-final");
+  if (finalInput?.value !== '') hasAnyScore = true;
   totalScore += (parseFloat(finalInput.value) || 0);
 
   let percentage = 0;
-  if (totalMax > 0) {
+  if (hasAnyScore && totalMax > 0) {
     percentage = ((totalScore / totalMax) * 100);
     if (percentage > 100) percentage = 100;
   }
-  const formattedPct = percentage.toFixed(1);
+  const formattedPct = hasAnyScore ? percentage.toFixed(1) : '';
 
   const totalDisplay = row.querySelector(".total-display");
   const pctDisplay = row.querySelector(".pct-display");
 
   totalDisplay.textContent = `${totalScore} / ${totalMax}`;
-  pctDisplay.textContent = `${formattedPct}%`;
+  pctDisplay.textContent = hasAnyScore ? `${formattedPct}%` : '—';
 
-  if (percentage >= 75) {
+  if (!hasAnyScore) {
+    pctDisplay.className = "marks-pct-badge";
+    pctDisplay.style.background = "";
+    pctDisplay.style.color = "";
+  } else if (percentage >= 75) {
     pctDisplay.className = "marks-pct-badge pct-good";
   } else if (percentage >= 40) {
     pctDisplay.className = "marks-pct-badge";
@@ -4594,6 +4877,52 @@ if (saveMarksBtn) {
     }
   });
 }
+
+importMarksBtn?.addEventListener("click", () => marksExcelInput?.click());
+marksExcelInput?.addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  try {
+    const parsed = await parseExcelFile(file);
+    applyMarksExcelRows(parsed.rows || []);
+  } catch (error) {
+    showAppToast(error.message || "Could not import marks.");
+  }
+});
+
+downloadMarksTemplate?.addEventListener("click", async () => {
+  try {
+    const classId = marksModal.dataset.classId;
+    const section = marksModal.dataset.section || "A";
+    const course = studentCourseLabel(classId);
+    const subject = currentActiveSubject;
+    const token = sessionStorage.getItem("authToken");
+    const query = new URLSearchParams({
+      course,
+      section,
+      subject,
+      unitCount: String(currentExamConfig.unitCount),
+      terminalCount: String(currentExamConfig.terminalCount),
+    });
+    const response = await fetch(`/api/excel-import/templates/marks?${query}`, {
+      headers: { Authorization: `Bearer ${token || ""}` }
+    });
+    if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      throw new Error(details.message || `Could not download the marks Excel form (${response.status}).`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${subject.replace(/[^a-z0-9_-]+/gi, "-")}-marks-template.xlsx`;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    showAppToast(error.message || "Could not download the marks template.");
+  }
+});
 // Navigation handlers between Subjects and Marks modals
 if (subjectsBtn) subjectsBtn.addEventListener("click", openSubjectsModal);
 if (closeSubjectsModal) closeSubjectsModal.addEventListener("click", () => {
@@ -4674,6 +5003,10 @@ if (closeRecordsModal) {
 if (refreshBtn) refreshBtn.addEventListener('click', async () => {
   const user = getPortalUser();
   if (!user || !['admin', 'teacher'].includes(user.role)) return;
+  const marksWereOpen = Boolean(marksModal?.classList.contains('show'));
+  const marksClassId = marksModal?.dataset.classId || '';
+  const marksSection = marksModal?.dataset.section || 'A';
+  const marksSubject = currentActiveSubject;
   refreshBtn.disabled = true;
   refreshBtn.setAttribute('aria-busy', 'true');
   refreshBtn.textContent = 'Refreshing…';
@@ -4682,7 +5015,11 @@ if (refreshBtn) refreshBtn.addEventListener('click', async () => {
     if (!getPortalUser()) return;
     populateCountryOptions();
     renderCards(globalSearch?.value || '');
-    restoreAppHistoryState(window.history.state);
+    if (marksWereOpen && marksClassId && marksSubject) {
+      await openMarksModal(marksSubject, marksClassId, marksSection);
+    } else {
+      restoreAppHistoryState(window.history.state);
+    }
     const failure = results.find(result => result.status === 'rejected');
     if (failure) showAppToast(failure.reason?.message || 'Some portal data could not be refreshed.');
   } catch (error) {

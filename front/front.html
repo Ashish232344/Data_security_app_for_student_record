@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
 
   <!-- External CSS -->
-  <link rel="stylesheet" href="front.css?v=75" />
+  <link rel="stylesheet" href="front.css?v=81" />
 </head>
 <body>
   <header class="topbar">
@@ -208,6 +208,11 @@
             <span id="welcomeKicker" class="welcome-kicker">ADMIN PORTAL</span>
             <h2 id="welcomeTitle">Welcome to the Admin Portal</h2>
             <p id="welcomeMessage">Manage students, attendance, classes, and academic records all in one place.</p>
+            <div id="adminExcelActions" class="admin-excel-actions">
+              <button id="downloadAdmissionTemplate" class="btn small" type="button">Download Admission Excel Form</button>
+              <button id="uploadAdmissionExcelHome" class="btn primary small" type="button">Upload Admission Excel</button>
+              <input id="admissionsExcelHomeInput" type="file" accept=".xlsx,.xls" hidden />
+            </div>
           </div>
           <span class="welcome-mark dashboard-welcome-mark" aria-hidden="true">▦</span>
         </section>
@@ -270,6 +275,8 @@
       <div class="modal-body">
         <div class="modal-controls">
           <button id="openAddForm" class="btn">Add Student</button>
+          <button id="importAdmissionsBtn" class="btn ghost" type="button">Import Admissions Excel</button>
+          <input id="admissionsExcelInput" type="file" accept=".xlsx,.xls" hidden />
           <button id="attendanceBtn" class="btn">Take Attendance</button>
           <button id="viewAttendanceBtn" class="btn ghost">Attendance Records</button>
           <button id="viewLeftStudentsBtn" class="btn ghost">Leaved Students</button>
@@ -518,8 +525,12 @@
 
       <div class="modal-body">
         <div class="gradebook-intro"><span class="attendance-eyebrow">CLASS GRADEBOOK</span><p>Enter scores student by student. Totals and percentages update as you type.</p></div>
+        <div id="marksImportStatus" class="marks-import-status" role="status" aria-live="polite" hidden></div>
         <div class="gradebook-toolbar">
           <button id="backToSubjectsBtn" class="btn ghost small">← Back to Subjects</button>
+          <button id="downloadMarksTemplate" class="btn ghost small" type="button">Download Marks Excel Form</button>
+          <button id="importMarksBtn" class="btn small" type="button">Import Marks Excel</button>
+          <input id="marksExcelInput" type="file" accept=".xlsx,.xls" hidden />
           <div class="gradebook-exam-actions">
             <button id="addUnitTestColBtn" class="btn small" style="background:#4facff; color:white;">+ Add Unit Test</button>
             <button id="addTerminalColBtn" class="btn small" style="background:#7b61ff; color:white;">+ Add Terminal</button>
@@ -578,6 +589,6 @@
     </section>
   </div>
 
-  <script src="front.js?v=79"></script>
+  <script src="front.js?v=85"></script>
 </body>
 </html>
