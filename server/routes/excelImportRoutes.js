@@ -10,6 +10,13 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
 });
 
+function templateFilenamePart(value) {
+  return String(value || "")
+    .trim()
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .replace(/^-+|-+$/g, "") || "Template";
+}
+
 router.use(authenticateToken);
 
 router.get("/templates/admissions", allowRoles("admin"), async (req, res) => {
@@ -46,7 +53,7 @@ router.get("/templates/admissions", allowRoles("admin"), async (req, res) => {
       error: "Choose Section A, B, C or D.",
     });
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", 'attachment; filename="student-admission-template.xlsx"');
+    res.setHeader("Content-Disposition", 'attachment; filename="Student-Admission-Data-Template.xlsx"');
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {
@@ -85,7 +92,8 @@ router.get("/templates/marks", allowRoles("admin", "teacher"), async (req, res) 
       column.width = index < 2 ? [18, 28][index] : 16;
     });
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", `attachment; filename="${subject.replace(/[^a-z0-9_-]+/gi, "-")}-marks-template.xlsx"`);
+    const filename = `${templateFilenamePart(subject)}-${templateFilenamePart(course)}-Section-${templateFilenamePart(section)}-Marks-Template.xlsx`;
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     await workbook.xlsx.write(res);
     res.end();
   } catch (error) {

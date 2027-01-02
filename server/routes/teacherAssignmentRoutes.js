@@ -105,7 +105,7 @@ router.post("/", async (req, res) => {
     const assignment = await TeacherAssignment.findOneAndUpdate(
       assignmentScope,
       { $set: { subjects, isClassTeacher }, $setOnInsert: { schoolId: req.user.schoolId, teacherId, course, section, academicYear } },
-      { upsert: true, new: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', runValidators: true }
     ).lean();
     const removedSubjects = (previousAssignment?.subjects || []).filter(item => !subjects.some(next => next.toLowerCase() === item.toLowerCase()));
     if (removedSubjects.length) await SectionSubject.updateMany({ schoolId: req.user.schoolId, academicYear, course, section, teacherId, name: { $in: removedSubjects } }, { $set: { teacherId: null } });

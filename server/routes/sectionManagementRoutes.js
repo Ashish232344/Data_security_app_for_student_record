@@ -88,7 +88,7 @@ router.patch("/sections/status", async (req, res) => {
     const saved = await ClassSection.findOneAndUpdate(
       { schoolId: req.user.schoolId, course, section },
       { $set: { active }, $setOnInsert: { schoolId: req.user.schoolId, course, section } },
-      { upsert: true, new: true, runValidators: true },
+      { upsert: true, returnDocument: 'after', runValidators: true },
     ).lean();
     const sectionRecordId = `${course}::${section}`;
     if (!active) {
@@ -362,7 +362,7 @@ router.patch("/subjects/:id", async (req, res) => {
       if (teacherId && (!mongoose.isValidObjectId(teacherId) || !await TeacherAssignment.exists({ ...academicScope, teacherId }) || !await User.exists({ _id: teacherId, schoolId: scope.schoolId, role: "teacher", accountStatus: { $ne: "inactive" } }))) return res.status(400).json({ message: "Assign an active teacher to the section first." });
       updates.teacherId = teacherId || null;
     }
-    const subject = await SectionSubject.findOneAndUpdate({ ...academicScope, _id: req.params.id }, { $set: updates }, { new: true, runValidators: true }).lean();
+    const subject = await SectionSubject.findOneAndUpdate({ ...academicScope, _id: req.params.id }, { $set: updates }, { returnDocument: 'after', runValidators: true }).lean();
     if (!subject) return res.status(404).json({ message: "Subject not found in this section." });
     await syncTeacherSubjects(scope, academicScope);
     await recordAuditEvent({ schoolId: scope.schoolId, course: scope.course, section: scope.section, targetId: subject._id, actorId: req.user.sub, actorRole: "admin", action: "subject.update", details: `Subject ${subject.code} updated.` });
@@ -551,7 +551,7 @@ router.patch("/timetable/:id", async (req, res) => {
     const entry = await TimetableEntry.findOneAndUpdate(
       { ...academicScope, _id: req.params.id },
       { $set: { day, period: Number(period), subjectCode: subject?.code || assignedSubjectName, teacherId, startTime, endTime, room: String(room).trim() } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     await recordAuditEvent({ schoolId: scope.schoolId, course: scope.course, section: scope.section, targetId: entry._id, actorId: req.user.sub, actorRole: "admin", action: "timetable.update", details: `Timetable entry updated for ${scope.course} Section ${scope.section}.` });
     return res.json({ entry });
@@ -723,7 +723,7 @@ router.patch("/assignments/:workId/submissions/:submissionId", async (req, res) 
       if (!Number.isFinite(score) || !Number.isFinite(maxScore) || maxScore <= 0 || score < 0 || score > maxScore) return res.status(400).json({ message: "Enter a score between zero and the maximum marks." });
       updates.score = score; updates.maxScore = maxScore;
     }
-    const submission = await StudentSubmission.findOneAndUpdate({ _id: req.params.submissionId, schoolId: scope.schoolId, workId: work._id }, { $set: updates }, { new: true, runValidators: true }).lean();
+    const submission = await StudentSubmission.findOneAndUpdate({ _id: req.params.submissionId, schoolId: scope.schoolId, workId: work._id }, { $set: updates }, { returnDocument: 'after', runValidators: true }).lean();
     if (!submission) return res.status(404).json({ message: "Submission not found for this assignment." });
     await recordAuditEvent({ schoolId: scope.schoolId, course: scope.course, section: scope.section, targetId: submission._id, actorId: req.user.sub, actorRole: "admin", action: "assignment.review", details: "An assignment submission was reviewed." });
     return res.json({ message: "Submission reviewed.", submission });

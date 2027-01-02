@@ -286,6 +286,12 @@ async function parseExcelFile(file) {
   return requestStudentApi("/api/excel-import/parse", { method: "POST", body: formData });
 }
 
+function marksImportDiagnostic(excelRow) {
+  const id = String(excelValue(excelRow, ["student id", "admission number", "admission / usn", "usn", "id"]) || "").trim();
+  const name = String(excelValue(excelRow, ["student name", "name"]) || "").trim();
+  return id || name || `worksheet row ${excelRow.__rowNumber || "unknown"}`;
+}
+
 function excelHeaderKey(value) {
   return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -420,10 +426,21 @@ function applyMarksExcelRows(rows) {
 
   const normalizeStudentId = value => String(value || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
   const normalizeName = value => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const rowByStudent = new Map(tableRows.map(row => [normalizeStudentId(row.dataset.studentId), row]));
-  const rowByName = new Map(tableRows.map(row => [normalizeName(row.querySelector(".gradebook-student strong")?.textContent), row]));
+  const rowByStudent = new Map();
+  tableRows.forEach(row => {
+    const visibleId = row.querySelector(".gradebook-student small")?.textContent;
+    [row.dataset.studentId, visibleId].forEach(value => {
+      const key = normalizeStudentId(value);
+      if (key) rowByStudent.set(key, row);
+    });
+  });
+  const rowByName = new Map(tableRows.map(row => [
+    normalizeName(row.querySelector(".gradebook-student strong")?.textContent),
+    row,
+  ]));
   let updated = 0;
   const unmatched = [];
+  const applied = [];
   const dataRows = rows.filter(row => {
     const id = String(excelValue(row, ["student id", "admission number", "admission / usn", "usn", "id"]) || "").trim();
     const name = String(excelValue(row, ["student name", "name"]) || "").trim();
@@ -433,12 +450,9 @@ function applyMarksExcelRows(rows) {
     const excelRow = dataRows[index];
     const studentId = normalizeStudentId(excelValue(excelRow, ["student id", "admission number", "admission / usn", "usn", "id"]));
     const excelName = normalizeName(excelValue(excelRow, ["student name", "name"]));
-    let row = rowByStudent.get(studentId) || rowByName.get(excelName);
-    if (!row && dataRows.length === tableRows.length) {
-      row = tableRows[index];
-    }
+    const row = rowByStudent.get(studentId) || rowByName.get(excelName);
     if (!row) {
-      if (studentId || excelName) unmatched.push(studentId || excelName);
+      if (studentId || excelName) unmatched.push(marksImportDiagnostic(excelRow));
       continue;
     }
 
@@ -473,6 +487,7 @@ function applyMarksExcelRows(rows) {
     });
     calculateDynamicRow(row);
     updated += 1;
+    applied.push(marksImportDiagnostic(excelRow));
   }
   if (!updated) {
     const message = unmatched.length
@@ -483,8 +498,8 @@ function applyMarksExcelRows(rows) {
   }
   updateMarksSummary();
   const message = unmatched.length
-    ? `${updated} student row(s) uploaded; ${unmatched.length} Excel ID(s) did not match. Review and save.`
-    : `${updated} student row(s) uploaded successfully. Review and click Save All Marks.`;
+    ? `${updated} student row(s) applied (${applied.slice(0, 3).join(", ")}); ${unmatched.length} row(s) did not match. Review and save.`
+    : `${updated} student row(s) applied successfully. Review and click Save All Marks.`;
   setStatus(message, unmatched.length > 0);
   showAppToast(message);
 }
@@ -1137,23 +1152,28 @@ async function renderPortalAccounts() {
       requestStudentApi('/api/auth/student-accounts'),
       requestStudentApi('/api/auth/teacher-accounts')
     ]);
-    const issued = [...(studentData.accounts || []), ...(teacherData.accounts || [])]
-      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-    if (!issued.length) {
-      portalAccountList.innerHTML = '<li class="portal-account-empty">No student or teacher portal credentials have been issued yet.</li>';
-      return;
-    }
-    portalAccountList.innerHTML = issued.map(account => {
+    const studentAccounts = (studentData.accounts || []).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const teacherAccounts = (teacherData.accounts || []).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const renderAccount = account => {
       const key = account.role === 'student' ? account.studentId : account.email;
       const roleLabel = account.role === 'student' ? 'Student' : 'Teacher';
       const caption = account.role === 'student' ? `Student ID: ${escapeClassText(account.studentId || '—')}` : escapeClassText(account.email || '');
       const changed = account.passwordChangedAt ? new Date(account.passwordChangedAt).toLocaleDateString() : 'Date unavailable';
       const accountStatus = account.accountStatus || 'active';
       return `<li class="portal-account-item"><div><strong>${escapeClassText(account.name || 'Campus user')} · ${roleLabel}</strong><small>${caption}</small><small>Password last changed: ${escapeClassText(changed)} · Account ${escapeClassText(accountStatus)}</small></div><div class="portal-account-actions"><button type="button" class="portal-account-edit" data-edit-portal-account="${escapeClassText(key || '')}" data-account-role="${account.role}">Edit password</button>${account.role === 'student' ? `<button type="button" data-toggle-student-account="${escapeClassText(key || '')}" data-next-status="${accountStatus === 'inactive' ? 'active' : 'inactive'}">${accountStatus === 'inactive' ? 'Activate' : 'Deactivate'}</button>` : `<button type="button" data-toggle-teacher-account="${escapeClassText(account._id)}" data-next-status="${accountStatus === 'inactive' ? 'active' : 'inactive'}">${accountStatus === 'inactive' ? 'Activate' : 'Deactivate'}</button>`}</div></li>`;
-    }).join('');
+    };
+    const studentList = document.getElementById('portalStudentAccountList');
+    const teacherList = document.getElementById('portalTeacherAccountList');
+    studentList.innerHTML = studentAccounts.length
+      ? studentAccounts.map(renderAccount).join('')
+      : '<li class="portal-account-empty">No student accounts issued.</li>';
+    teacherList.innerHTML = teacherAccounts.length
+      ? teacherAccounts.map(renderAccount).join('')
+      : '<li class="portal-account-empty">No teacher accounts issued.</li>';
   } catch (error) {
     portalAccountMessage.textContent = error.message || 'Could not load portal accounts.';
-    portalAccountList.innerHTML = '<li class="portal-account-empty">Unable to load issued credentials.</li>';
+    document.getElementById('portalStudentAccountList').innerHTML = '<li class="portal-account-empty">Unable to load student credentials.</li>';
+    document.getElementById('portalTeacherAccountList').innerHTML = '<li class="portal-account-empty">Unable to load teacher credentials.</li>';
   }
 }
 
@@ -3554,7 +3574,7 @@ downloadAdmissionTemplate?.addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "student-admission-template.xlsx";
+    link.download = "Student-Admission-Data-Template.xlsx";
     link.click();
     URL.revokeObjectURL(url);
   } catch (error) {
@@ -4742,21 +4762,22 @@ function calculateDynamicRow(row) {
   const totalDisplay = row.querySelector(".total-display");
   const pctDisplay = row.querySelector(".pct-display");
 
-  totalDisplay.textContent = `${totalScore} / ${totalMax}`;
-  pctDisplay.textContent = hasAnyScore ? `${formattedPct}%` : '—';
-
-  if (!hasAnyScore) {
-    pctDisplay.className = "marks-pct-badge";
-    pctDisplay.style.background = "";
-    pctDisplay.style.color = "";
-  } else if (percentage >= 75) {
-    pctDisplay.className = "marks-pct-badge pct-good";
-  } else if (percentage >= 40) {
-    pctDisplay.className = "marks-pct-badge";
-    pctDisplay.style.background = "#fef9c3";
-    pctDisplay.style.color = "#854d0e";
-  } else {
-    pctDisplay.className = "marks-pct-badge pct-low";
+  if (totalDisplay) totalDisplay.textContent = `${totalScore} / ${totalMax}`;
+  if (pctDisplay) {
+    pctDisplay.textContent = hasAnyScore ? `${formattedPct}%` : '\u2014';
+    if (!hasAnyScore) {
+      pctDisplay.className = "marks-pct-badge";
+      pctDisplay.style.background = "";
+      pctDisplay.style.color = "";
+    } else if (percentage >= 75) {
+      pctDisplay.className = "marks-pct-badge pct-good";
+    } else if (percentage >= 40) {
+      pctDisplay.className = "marks-pct-badge";
+      pctDisplay.style.background = "#fef9c3";
+      pctDisplay.style.color = "#854d0e";
+    } else {
+      pctDisplay.className = "marks-pct-badge pct-low";
+    }
   }
   updateMarksSummary();
 }
@@ -4854,6 +4875,8 @@ if (saveMarksBtn) {
     }
 
     currentExamConfig.maxMarks = { unit: unitMax, terminal: terminalMax, finalExam: finalMax };
+    document.querySelectorAll('#marksTableBody tr[data-student-id]').forEach(calculateDynamicRow);
+    updateMarksSummary();
     const allMarks = loadMarks();
     allMarks[marksStorageKey(classId, section, currentActiveSubject)] = {
       config: currentExamConfig,
@@ -4869,6 +4892,7 @@ if (saveMarksBtn) {
     saveMarksBtn.disabled = true;
     try {
       await persistCampusDataNow('school_marks', allMarks);
+      renderDynamicMarksTable(classId, section, studentScores);
       showAppToast('Marks and calculations saved.');
     } catch (error) {
       showAppToast(`Marks are saved on this device, but could not sync: ${error.message || 'Please try again.'}`);
@@ -4916,7 +4940,10 @@ downloadMarksTemplate?.addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${subject.replace(/[^a-z0-9_-]+/gi, "-")}-marks-template.xlsx`;
+    const safeCourse = course.replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "") || "Class";
+    const safeSubject = subject.replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "") || "Subject";
+    const safeSection = section.replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "") || "A";
+    link.download = `${safeSubject}-${safeCourse}-Section-${safeSection}-Marks-Template.xlsx`;
     link.click();
     URL.revokeObjectURL(url);
   } catch (error) {

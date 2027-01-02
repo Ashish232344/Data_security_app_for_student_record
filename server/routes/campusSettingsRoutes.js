@@ -96,7 +96,7 @@ router.put("/", authenticateToken, allowRoles("admin"), async (req, res) => {
     const settings = await CampusSettings.findOneAndUpdate(
       { schoolId: req.user.schoolId, key: "default" },
       { $set: updates, $setOnInsert: { schoolId: req.user.schoolId, key: "default" } },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
     if (updates.name) await School.updateOne({ _id: req.user.schoolId }, { $set: { name: updates.name } });
     res.json({ message: "Campus settings saved to MongoDB.", settings });
@@ -129,7 +129,7 @@ router.patch("/lunch", authenticateToken, allowRoles("admin"), async (req, res) 
     const settings = await CampusSettings.findOneAndUpdate(
       { schoolId: req.user.schoolId, key: "default" },
       { $set: { lunchStart, lunchEnd }, $setOnInsert: { schoolId: req.user.schoolId, key: "default" } },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true },
     ).lean();
     return res.json({ message: "Daily lunch time saved for all portals.", settings });
   } catch (error) {

@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
 
   <!-- External CSS -->
-  <link rel="stylesheet" href="front.css?v=81" />
+  <link rel="stylesheet" href="front.css?v=82" />
 </head>
 <body>
   <header class="topbar">
@@ -65,7 +65,16 @@
         </form>
         <section class="portal-account-list-wrap">
           <h3>Issued accounts</h3>
-          <ul id="portalAccountList" class="portal-account-list"></ul>
+          <div id="portalAccountList" class="portal-account-columns">
+            <section class="portal-account-column">
+              <h4>Students</h4>
+              <ul id="portalStudentAccountList" class="portal-account-list"></ul>
+            </section>
+            <section class="portal-account-column">
+              <h4>Teachers</h4>
+              <ul id="portalTeacherAccountList" class="portal-account-list"></ul>
+            </section>
+          </div>
         </section>
       </div>
       <footer class="modal-foot"><button id="portalAccountsDone" class="btn ghost" type="button">Done</button></footer>
@@ -589,6 +598,6 @@
     </section>
   </div>
 
-  <script src="front.js?v=85"></script>
+  <script src="front.js?v=88"></script>
 </body>
 </html>

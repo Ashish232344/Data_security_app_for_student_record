@@ -124,7 +124,7 @@ router.post("/platform/:id/approve", ...platformAdmin, async (req, res) => {
     const school = await School.findOneAndUpdate(
       { _id: req.params.id, status: "pending" },
       { $set: { status: "active", reviewedAt: new Date(), reviewedBy: req.user.sub } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     if (!school) return res.status(404).json({ message: "Pending school registration not found." });
     await recordAuditEvent({ schoolId: school._id, actorId: req.user.sub, actorRole: "platform_admin", action: "school.approved", details: "A platform administrator approved this school." });
@@ -143,7 +143,7 @@ router.patch("/platform/:id/status", ...platformAdmin, async (req, res) => {
     const school = await School.findOneAndUpdate(
       { _id: req.params.id, status: { $ne: "pending" } },
       { $set: { status, reviewedAt: new Date(), reviewedBy: req.user.sub } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     if (!school) return res.status(404).json({ message: "Registered school not found or not eligible for a status change." });
     await recordAuditEvent({ schoolId: school._id, actorId: req.user.sub, actorRole: "platform_admin", action: status === "active" ? "school.activated" : "school.suspended", details: `A platform administrator set school status to ${status}.` });
@@ -166,7 +166,7 @@ router.patch("/platform/:id/subscription", ...platformAdmin, async (req, res) =>
     const school = await School.findOneAndUpdate(
       { _id: req.params.id, status: { $ne: "pending" } },
       { $set: { "subscription.plan": plan, "subscription.status": status, "subscription.renewalDate": date } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
     if (!school) return res.status(404).json({ message: "Approved school not found." });
     await recordAuditEvent({ schoolId: school._id, actorId: req.user.sub, actorRole: "platform_admin", action: "school.subscription-update", details: `Subscription changed to ${plan} (${status}).` });
@@ -230,7 +230,7 @@ router.patch("/platform/support/:id", ...platformAdmin, async (req, res) => {
     const status = req.body?.status;
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: "Invalid support request ID." });
     if (!["open", "in_progress", "resolved"].includes(status)) return res.status(400).json({ message: "Choose a valid support status." });
-    const ticket = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: { status } }, { new: true, runValidators: true }).lean();
+    const ticket = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: { status } }, { returnDocument: 'after', runValidators: true }).lean();
     if (!ticket) return res.status(404).json({ message: "Support request not found." });
     return res.json({ message: "Support request status updated.", ticket });
   } catch (error) {

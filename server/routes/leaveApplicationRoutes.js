@@ -52,7 +52,7 @@ router.patch("/teacher/:id/status", allowRoles("admin"), async (req, res) => {
     const { status } = req.body || {};
     const remarks = typeof req.body?.remarks === "string" ? req.body.remarks.trim() : "";
     if (!/^[a-f\d]{24}$/i.test(req.params.id) || !["Approved", "Rejected"].includes(status) || remarks.length > 500) return res.status(400).json({ message: "Choose a valid decision and optional remark." });
-    const application = await TeacherLeaveApplication.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId, status: "Pending" }, { $set: { status, reviewerId: req.user.sub, reviewRemarks: remarks } }, { new: true, runValidators: true }).lean();
+    const application = await TeacherLeaveApplication.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId, status: "Pending" }, { $set: { status, reviewerId: req.user.sub, reviewRemarks: remarks } }, { returnDocument: 'after', runValidators: true }).lean();
     if (!application) return res.status(404).json({ message: "Pending teacher leave request not found." });
     await recordAuditEvent({ schoolId: req.user.schoolId, actorId: req.user.sub, actorRole: "admin", action: `teacher.leave-${status.toLowerCase()}`, details: `Teacher leave request for ${application.employeeId || application.teacherName} was ${status.toLowerCase()}.` });
     return res.json({ message: `Teacher leave request ${status.toLowerCase()}.`, application });
@@ -149,7 +149,7 @@ router.patch("/:id/status", allowRoles("teacher"), async (req, res) => {
     const application = await LeaveApplication.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId },
       { $set: { status, reviewRemarks: remarks, reviewerId: req.user.sub } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).select("-proofData").lean();
     if (!application) return res.status(404).json({ message: "Leave application not found." });
     await recordAuditEvent({ schoolId: req.user.schoolId, course: student.course, section: student.section, targetId: application._id, actorId: req.user.sub, actorRole: "teacher", action: `leave.${status.toLowerCase()}`, details: `A teacher ${status.toLowerCase()} a leave application.` });

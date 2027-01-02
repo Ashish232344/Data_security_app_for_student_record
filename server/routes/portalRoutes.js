@@ -238,7 +238,7 @@ router.patch("/teacher/submissions/:id", allowRoles("teacher"), async (req, res)
     if (!work || (work.subject && !assignment.isClassTeacher && !assignment.subjects.some(subject => subject.toLowerCase() === work.subject.toLowerCase()))) return res.status(403).json({ message: "You are not assigned to this subject or submission." });
     const student = await Student.findOne({ schoolId: req.user.schoolId, studentId: submission.studentId, course: assignment.course, section: assignment.section, _id: submission.student }).select("_id").lean();
     if (!student) return res.status(403).json({ message: "This submission is not from your assigned section." });
-    const updated = await StudentSubmission.findOneAndUpdate({ _id: submission._id, schoolId: req.user.schoolId }, { $set: { feedback, status: "reviewed", reviewedBy: req.user.sub, ...(hasScore ? { score } : {}) } }, { new: true, runValidators: true }).select("workId studentId status feedback score maxScore updatedAt").lean();
+    const updated = await StudentSubmission.findOneAndUpdate({ _id: submission._id, schoolId: req.user.schoolId }, { $set: { feedback, status: "reviewed", reviewedBy: req.user.sub, ...(hasScore ? { score } : {}) } }, { returnDocument: 'after', runValidators: true }).select("workId studentId status feedback score maxScore updatedAt").lean();
     await recordAuditEvent({ schoolId: req.user.schoolId, course: assignment.course, section: assignment.section, targetId: updated._id, actorId: req.user.sub, actorRole: "teacher", action: "assignment.review", details: "A teacher reviewed a student submission." });
     return res.json({ message: "Submission feedback saved.", submission: updated });
   } catch (error) {
@@ -368,7 +368,7 @@ router.post("/student/submissions", allowRoles("student"), async (req, res) => {
     const submission = await StudentSubmission.findOneAndUpdate(
       { schoolId: req.user.schoolId, workId, student: student._id },
       { $set: { answer, attachmentName, attachmentType, attachmentData: attachmentData ? encryptText(attachmentData) : "", studentId: student.studentId, status: "submitted", feedback: "", score: null, maxScore: null, reviewedBy: null }, $setOnInsert: { schoolId: req.user.schoolId, workId, student: student._id } },
-      { upsert: true, new: true, runValidators: true },
+      { upsert: true, returnDocument: 'after', runValidators: true },
     ).select("-attachmentData").lean();
     await recordAuditEvent({ schoolId: req.user.schoolId, course: student.course, section: student.section, targetId: submission._id, actorId: req.user.sub, actorRole: "student", action: "assignment.submit", details: "A student submitted work for an assignment in their section." });
     return res.json({ message: "Assignment submitted.", submission });
@@ -542,7 +542,7 @@ router.patch("/support/tickets/:id", allowRoles("admin", "teacher"), async (req,
     const ticket = await SupportTicket.findOneAndUpdate(
       { _id: req.params.id, schoolId: req.user.schoolId, $or: [{ response: "" }, { response: null }, { response: { $exists: false } }] },
       { $set: { status, response, respondedBy: req.user.sub } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!ticket) return res.status(409).json({ message: "This response was already saved." });
     const creator = await User.findOne({ _id: ticket.createdBy, schoolId: req.user.schoolId, role: "student" }).select("studentId").lean();
@@ -743,7 +743,7 @@ router.patch("/admin/corrections/:id", allowRoles("admin"), async (req, res) => 
       }
       await student.save();
     }
-    const request = await CorrectionRequest.findOneAndUpdate({ _id: current._id, schoolId: req.user.schoolId, status: "pending" }, { $set: { status, reviewedBy: req.user.sub, reviewedAt: new Date() } }, { new: true, runValidators: true }).lean();
+    const request = await CorrectionRequest.findOneAndUpdate({ _id: current._id, schoolId: req.user.schoolId, status: "pending" }, { $set: { status, reviewedBy: req.user.sub, reviewedAt: new Date() } }, { returnDocument: 'after', runValidators: true }).lean();
     await recordAuditEvent({ schoolId: req.user.schoolId, course: student.course, section: student.section, actorId: req.user.sub, actorRole: "admin", action: current.field === "attendance" ? "student.attendance-correction-review" : "student.correction-review", details: `A ${current.field === "attendance" ? "student attendance" : "profile"} correction request was ${status}.` });
     return res.json({ message: `Correction request ${status}.`, request });
   } catch (error) {

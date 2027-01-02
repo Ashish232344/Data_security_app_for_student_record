@@ -762,6 +762,9 @@ input,textarea,select,[contenteditable="true"],[role="textbox"]{-webkit-user-sel
 .portal-account-help{margin:0 0 10px;color:#748078;font-size:12px}
 .portal-account-message{min-height:18px;margin:8px 0 0;color:#3a713e;font-size:12px;font-weight:700}
 .portal-account-list-wrap{margin-top:22px}.portal-account-list-wrap h3{margin:0 0 10px;color:#233a33;font-size:15px}
+.portal-account-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.portal-account-column{min-width:0;padding:12px;border:1px solid #e3eadf;border-radius:14px;background:#f7faf5}
+.portal-account-column h4{margin:0 0 10px;color:#355045;font-size:13px}
 .portal-account-list{display:grid;gap:8px;padding:0;margin:0;list-style:none}
 .portal-account-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid #e5ebe2;border-radius:12px;background:#fff}
 .portal-account-item>div{display:grid;gap:3px;min-width:0}.portal-account-item strong{color:#263e34;font-size:13px}.portal-account-item small{color:#75827a;font-size:11px;overflow-wrap:anywhere}
@@ -769,7 +772,7 @@ input,textarea,select,[contenteditable="true"],[role="textbox"]{-webkit-user-sel
 .portal-account-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex:none}.portal-account-actions .portal-account-edit{border-color:#cdddf9;background:#f2f6ff;color:#2459a9}
 @media(max-width:600px){.portal-account-item{align-items:stretch;flex-direction:column}.portal-account-actions{justify-content:flex-start;flex-wrap:wrap}}
 .portal-account-empty{padding:14px;border:1px dashed #dce5d9;border-radius:12px;color:#79867e;font-size:12px;text-align:center}
-@media(max-width:600px){.portal-account-form{grid-template-columns:1fr;padding:12px}.portal-account-form>*{grid-column:1!important}.portal-accounts-modal .modal-body{padding:14px}}
+@media(max-width:600px){.portal-account-columns{grid-template-columns:1fr}.portal-account-form{grid-template-columns:1fr;padding:12px}.portal-account-form>*{grid-column:1!important}.portal-accounts-modal .modal-body{padding:14px}}
 .profile-menu{position:relative;z-index:35;flex:none}
 .profile-trigger{display:flex;align-items:center;gap:10px;min-width:170px;padding:6px 10px 6px 7px;border:1px solid #dfe8dc;border-radius:13px;background:#fff;color:#243d33;text-align:left;cursor:pointer;box-shadow:0 5px 16px rgba(25,48,36,.06);transition:border-color .15s,box-shadow .15s}
 .profile-trigger:hover,.profile-trigger[aria-expanded="true"]{border-color:#a9c389;box-shadow:0 8px 20px rgba(25,48,36,.12)}

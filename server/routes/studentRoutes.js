@@ -147,7 +147,7 @@ router.put("/:id", allowRoles("admin"), async (req, res) => {
     const seat = mustReserve ? await reserveSeat(req.user.schoolId, updates.course, updates.section, existing._id) : null;
     if (mustReserve && !seat) return res.status(409).json({ message: "This section is full. Please select another section." });
     let student;
-    try { student = await Student.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId }, updates, { new: true, runValidators: true }); }
+    try { student = await Student.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId }, updates, { returnDocument: 'after', runValidators: true }); }
     catch (error) { if (seat) await SectionSeat.deleteOne({ _id: seat._id }); throw error; }
     if (wasActive && (!willBeActive || moving)) await releaseSeat(req.user.schoolId, existing.course, existing.section, existing._id);
 

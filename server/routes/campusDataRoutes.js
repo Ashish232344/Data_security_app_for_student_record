@@ -116,7 +116,7 @@ router.put("/:key", allowRoles("admin"), async (req, res) => {
       }
     }
     const record = await CampusData.findOneAndUpdate(
-      { schoolId: req.user.schoolId, key }, { $set: { value, updatedBy: req.user.sub }, $setOnInsert: { schoolId: req.user.schoolId, key } }, { new: true, upsert: true, runValidators: true }
+      { schoolId: req.user.schoolId, key }, { $set: { value, updatedBy: req.user.sub }, $setOnInsert: { schoolId: req.user.schoolId, key } }, { returnDocument: 'after', upsert: true, runValidators: true }
     ).lean();
     return res.json({ key: record.key, updatedAt: record.updatedAt });
   } catch (error) {
@@ -148,7 +148,7 @@ router.patch("/recovery/:id/restore", allowRoles("admin"), async (req, res) => {
       await ClassSection.findOneAndUpdate(
         { schoolId: req.user.schoolId, course, section },
         { $set: { active: true }, $setOnInsert: { schoolId: req.user.schoolId, course, section } },
-        { upsert: true, new: true, runValidators: true },
+        { upsert: true, returnDocument: 'after', runValidators: true },
       );
       for (const snapshot of snapshot.students || []) {
         const exists = await Student.exists({ _id: snapshot._id, schoolId: req.user.schoolId }) ||

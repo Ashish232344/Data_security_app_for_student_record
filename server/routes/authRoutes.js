@@ -201,7 +201,7 @@ router.post(
         ? await User.findOneAndUpdate(
           { _id: existingAccount._id, schoolId: req.user.schoolId },
           { name: student.name, email, passwordHash, passwordChangedAt, tokenVersion: Number(existingAccount.tokenVersion || 0) + 1 },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         )
         : await User.create({
           name: student.name,
@@ -245,7 +245,7 @@ router.delete(
       const account = await User.findOneAndUpdate(
         { schoolId: req.user.schoolId, role: "student", studentId },
         { $set: { accountStatus: "inactive" }, $inc: { tokenVersion: 1 } },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!account) {
         return res.status(404).json({ message: "Student portal access was not found." });
@@ -267,7 +267,7 @@ router.patch("/student-accounts/:studentId/status", authenticateToken, allowRole
     const account = await User.findOneAndUpdate(
       { schoolId: req.user.schoolId, role: "student", studentId },
       { $set: { accountStatus: status }, $inc: { tokenVersion: 1 } },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).select("name studentId accountStatus").lean();
     if (!account) return res.status(404).json({ message: "Student portal account was not found." });
     await recordAuditEvent({ schoolId: req.user.schoolId, actorId: req.user.sub, actorRole: "admin", action: `account.student-${status}`, details: `Student ${studentId} portal access set to ${status}.` });
@@ -493,7 +493,7 @@ router.post("/teacher-accounts", authenticateToken, allowRoles("admin"), async (
     if (password !== undefined) { updates.passwordHash = await bcrypt.hash(password, 12); updates.passwordChangedAt = new Date(); }
     if (existingTeacher && (password !== undefined || accountStatus !== (existingTeacher.accountStatus || "active"))) updates.tokenVersion = Number(existingTeacher.tokenVersion || 0) + 1;
     const account = existingTeacher
-      ? await User.findOneAndUpdate({ _id: existingTeacher._id, schoolId: req.user.schoolId }, { $set: updates }, { new: true, runValidators: true })
+      ? await User.findOneAndUpdate({ _id: existingTeacher._id, schoolId: req.user.schoolId }, { $set: updates }, { returnDocument: 'after', runValidators: true })
       : await User.create({ schoolId: req.user.schoolId, schoolName: req.user.schoolName, role: "teacher", ...updates });
     if (!account) return res.status(404).json({ message: "Teacher account was not found." });
     account.schoolSlug = req.user.schoolSlug;
@@ -510,7 +510,7 @@ router.patch("/teacher-accounts/:id/status", authenticateToken, allowRoles("admi
   try {
     const { status } = req.body || {};
     if (!mongoose.isValidObjectId(req.params.id) || !["active", "inactive"].includes(status)) return res.status(400).json({ message: "Choose a valid teacher account status." });
-    const account = await User.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId, role: "teacher" }, { $set: { accountStatus: status }, $inc: { tokenVersion: 1 } }, { new: true, runValidators: true }).select("name email employeeId accountStatus").lean();
+    const account = await User.findOneAndUpdate({ _id: req.params.id, schoolId: req.user.schoolId, role: "teacher" }, { $set: { accountStatus: status }, $inc: { tokenVersion: 1 } }, { returnDocument: 'after', runValidators: true }).select("name email employeeId accountStatus").lean();
     if (!account) return res.status(404).json({ message: "Teacher account was not found." });
     await recordAuditEvent({ schoolId: req.user.schoolId, actorId: req.user.sub, actorRole: "admin", action: `account.teacher-${status}`, details: `Teacher ${account.employeeId || account.email} account set to ${status}.` });
     return res.json({ message: `${account.name}'s teacher portal access is ${status}.`, account });
@@ -524,7 +524,7 @@ router.patch("/teacher-accounts/:id/status", authenticateToken, allowRoles("admi
 router.delete("/teacher-accounts/:email", authenticateToken, allowRoles("admin"), async (req, res) => {
   try {
     const email = String(req.params.email || "").trim().toLowerCase();
-    const account = await User.findOneAndUpdate({ schoolId: req.user.schoolId, email, role: "teacher" }, { $set: { accountStatus: "inactive" }, $inc: { tokenVersion: 1 } }, { new: true }).select("name email employeeId").lean();
+    const account = await User.findOneAndUpdate({ schoolId: req.user.schoolId, email, role: "teacher" }, { $set: { accountStatus: "inactive" }, $inc: { tokenVersion: 1 } }, { returnDocument: 'after' }).select("name email employeeId").lean();
     if (!account) return res.status(404).json({ message: "Teacher account was not found." });
     await recordAuditEvent({ schoolId: req.user.schoolId, actorId: req.user.sub, actorRole: "admin", action: "account.teacher-inactive", details: `Teacher ${account.employeeId || account.email} portal access deactivated.` });
     return res.json({ message: `Portal access deactivated for ${account.name}.` });
@@ -628,7 +628,7 @@ router.patch("/me", authenticateToken, async (req, res) => {
     }
 
     const user = await User.findOneAndUpdate({ _id: userId, schoolId: req.user.schoolId }, updates, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     });
 
